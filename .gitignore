@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.uv-cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Runtime & simulator artifacts
+*.log
+runtime.json
+simulator-frames/
+frames/
+.preview/
+tmp/
+.tmp-research/
+
+# Secrets and machine-local configuration
+config.local.yaml
+*.secret
+secrets.yaml
+
+# OS/editor
+.DS_Store
+.vscode/
+.idea/

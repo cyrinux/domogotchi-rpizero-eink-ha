@@ -1,0 +1,112 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "domogotchi"
+version = "0.1.0"
+description = "A monochrome virtual pet that reflects the health and activity of your Home Assistant home."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Domogotchi contributors" }]
+keywords = ["home-assistant", "mqtt", "e-paper", "raspberry-pi", "pwnagotchi", "tamagotchi"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Home Automation",
+]
+dependencies = [
+  "Pillow>=10.4,<12",
+  "paho-mqtt>=2.0,<3",
+  "PyYAML>=6.0,<7",
+]
+
+[project.optional-dependencies]
+hardware = [
+  "spidev>=3.5; platform_system == 'Linux'",
+  "gpiozero>=2.0; platform_system == 'Linux'",
+]
+ina219 = ["smbus2>=0.4"]
+dev = [
+  "pytest>=8,<10",
+  "pytest-timeout>=2.2",
+  "ruff>=0.9",
+]
+docs = []
+all = [
+  "spidev>=3.5; platform_system == 'Linux'",
+  "gpiozero>=2.0; platform_system == 'Linux'",
+  "smbus2>=0.4",
+  "pytest>=8,<10",
+  "pytest-timeout>=2.2",
+  "ruff>=0.9",
+]
+
+[project.scripts]
+domogotchi = "domogotchi.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/domogotchi/domogotchi"
+Documentation = "https://github.com/domogotchi/domogotchi/tree/main/docs"
+Issues = "https://github.com/domogotchi/domogotchi/issues"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+domogotchi = [
+  "locales/*.yaml",
+  "characters/*/manifest.yaml",
+  "characters/*/assets/*.png",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["error::DeprecationWarning:domogotchi.*"]
+markers = [
+  "integration: needs a local Mosquitto broker",
+  "hardware: needs Raspberry Pi hardware",
+]
+timeout = 90
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["src/domogotchi/hardware/waveshare_epd", "tests/snapshots"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "PTH", "RUF"]
+ignore = [
+  "E501",
+  "B008",
+  "UP006",
+  "UP007",
+  "UP035",
+  "RUF001",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "SIM117"]
+"src/domogotchi/simulator/web.py" = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.coverage.run]
+source = ["domogotchi"]

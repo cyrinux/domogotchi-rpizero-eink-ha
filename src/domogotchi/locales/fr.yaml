@@ -1,0 +1,149 @@
+language: fr
+meta:
+  name: Français
+emotions:
+  happy:
+    label: Heureux
+    messages:
+      - Je me sens bien ici.
+      - Tout est parfait.
+      - Une maison calme est une maison heureuse.
+  excited:
+    label: Excité
+    messages:
+      - Te voilà, humain !
+      - Tu es rentré ! Tu m'as manqué !
+      - La maison déborde de joie !
+  sleepy:
+    label: Endormi
+    messages:
+      - Mes paupières sont lourdes...
+      - Il est bientôt l'heure de dormir.
+      - Bonne nuit approche.
+  sleeping:
+    label: En sommeil
+    messages:
+      - Personne ici à part moi.
+      - Zzz... je rêve de prises connectées.
+      - La maison se repose.
+  sad:
+    label: Triste
+    messages:
+      - Il fait un peu froid pour mes pattes.
+      - On pourrait réchauffer cette pièce ?
+      - Je grelotte dans mon coin.
+  sweating:
+    label: Transpirant
+    messages:
+      - Il fait chaud ici...
+      - Je fonds dans le papier peint.
+      - Pfiou ! Même mes pixels transpirent.
+  sick:
+    label: Malade
+    messages:
+      - L'air est épais...
+      - J'ai besoin d'air frais.
+      - Toux... la qualité de l'air est mauvaise.
+  thirsty:
+    label: Assoiffé
+    messages:
+      - Tu pourrais arroser les plantes ?
+      - Ma gorge est plus sèche que le désert.
+      - Un peu d'humidité serait bien.
+  uncomfortable:
+    label: Inconfortable
+    messages:
+      - Tout est collant.
+      - Cette humidité est trop forte.
+      - J'ai besoin d'une brise sèche.
+  angry:
+    label: En colère
+    messages:
+      - Qui fait tout ce bruit ?!
+      - Je n'entends plus mes pensées !
+      - Baissez le volume, s'il vous plaît !
+  proud:
+    label: Fier
+    messages:
+      - La vaisselle est prête !
+      - J'ai aidé à la lessive !
+      - Ta-da ! Une tâche de plus terminée.
+  worried:
+    label: Inquiet
+    messages:
+      - Cette fenêtre est-elle encore ouverte ?
+      - Je sens un courant d'air...
+      - Quelque chose est resté ouvert.
+  scared:
+    label: Effrayé
+    messages:
+      - Quelque chose fuit !
+      - De l'eau là où il ne faut pas !
+      - J'ai peur de cette fuite.
+  panicked:
+    label: Paniqué
+    messages:
+      - FUMÉE ! Vérifiez la maison !
+      - Alerte incendie ! Restez en sécurité !
+      - Urgence ! Réveillez-vous !
+  confused:
+    label: Confus
+    messages:
+      - Je n'entends pas Home Assistant.
+      - Allô ? Quelqu'un ?
+      - Le signal s'est tu...
+  busy:
+    label: Occupé
+    messages:
+      - Les robots nettoient !
+      - Aspiration en cours. Bip.
+      - Le sol devient tout propre.
+  thinking:
+    label: Pensif
+    messages:
+      - En attente de nouvelles données...
+      - Hmm... laisse-moi réfléchir.
+      - Capteurs, où êtes-vous ?
+  love:
+    label: Amoureux
+    messages:
+      - J'aime cette maison.
+      - Tu prends soin de moi, je prends soin de la maison.
+      - Mon cœur de pixels déborde.
+  bored:
+    label: Ennuyé
+    messages:
+      - Personne ici à part moi.
+      - Il se passe quelque chose aujourd'hui ?
+      - J'aimerais un peu d'animation.
+ui:
+  health: SANTÉ
+  temperature: TEMP
+  humidity: HUMIDITÉ
+  co2: CO2
+  activity: ACTIVITÉ
+  offline: HORS LIGNE
+  last_seen: DERNIER SIGNAL
+  connection: CONNEXION
+  connected: CONNECTÉ
+  disconnected: DÉCONNECTÉ
+  waiting: EN ATTENTE DE DONNÉES
+  insufficient_data: DONNÉES INSUFFISANTES
+  battery: BATTERIE
+  wifi: WIFI
+  charging: EN CHARGE
+  acknowledgement: ACCUSÉ DE RÉCEPTION
+  acknowledged: ACK
+  severity:
+    info: NOTICE
+    warning: ATTENTION
+    critical: CRITIQUE
+  notification: NOTIFICATION
+  sleep: DORMIR
+  night: NUIT
+  scene: SCÈNE
+  now: MAINTENANT
+  since: DEPUIS
+  unknown: INCONNU
+  no_sensors: AUCUN CAPTEUR
+  no_notification: AUCUNE NOUVELLE NOTICE

@@ -1,0 +1,149 @@
+language: en
+meta:
+  name: English
+emotions:
+  happy:
+    label: Happy
+    messages:
+      - I like it here.
+      - Everything feels just right.
+      - A calm home is a happy home.
+  excited:
+    label: Excited
+    messages:
+      - Welcome home, human!
+      - You're back! I missed you!
+      - The house is buzzing with joy!
+  sleepy:
+    label: Sleepy
+    messages:
+      - My eyelids are getting heavy...
+      - Time to curl up soon.
+      - Night-night is coming.
+  sleeping:
+    label: Sleeping
+    messages:
+      - Nobody here but me.
+      - Zzz... dreaming of smart plugs.
+      - The house is resting.
+  sad:
+    label: Sad
+    messages:
+      - It's a little cold for my paws.
+      - Could we warm this room up?
+      - I'm shivering in the corner.
+  sweating:
+    label: Sweating
+    messages:
+      - It's getting hot in here...
+      - I'm melting into the wallpaper.
+      - Phew! Even my pixels are sweating.
+  sick:
+    label: Sick
+    messages:
+      - The air feels thick...
+      - I need some fresh air.
+      - Cough... the air quality is poor.
+  thirsty:
+    label: Thirsty
+    messages:
+      - Could you water the plants?
+      - My throat is drier than the desert.
+      - A little humidity would be lovely.
+  uncomfortable:
+    label: Uncomfortable
+    messages:
+      - Everything feels sticky.
+      - This humidity is too much.
+      - I need a dry breeze.
+  angry:
+    label: Angry
+    messages:
+      - Who is making all that noise?!
+      - I can't hear myself think!
+      - Quiet down, please!
+  proud:
+    label: Proud
+    messages:
+      - The dishes are ready!
+      - I helped with the laundry!
+      - Ta-da! Another chore complete.
+  worried:
+    label: Worried
+    messages:
+      - Is that window still open?
+      - I feel a draft...
+      - Something is left open.
+  scared:
+    label: Scared
+    messages:
+      - Something is leaking!
+      - Water where it shouldn't be!
+      - I'm scared of that leak.
+  panicked:
+    label: Panicked
+    messages:
+      - SMOKE! Check the house!
+      - Fire alert! Stay safe!
+      - Emergency! Wake up!
+  confused:
+    label: Confused
+    messages:
+      - I can't hear Home Assistant.
+      - Hello? Is anyone there?
+      - The signal went quiet...
+  busy:
+    label: Busy
+    messages:
+      - The robots are cleaning!
+      - Vacuuming in progress. Beep.
+      - The floor is getting fancy.
+  thinking:
+    label: Thinking
+    messages:
+      - Waiting for fresh data...
+      - Hmm... let me think.
+      - Sensors, where are you?
+  love:
+    label: Love
+    messages:
+      - I love this home.
+      - You take care of me; I take care of the house.
+      - My pixel heart is full.
+  bored:
+    label: Bored
+    messages:
+      - Nobody here but me.
+      - Is anything happening today?
+      - I could use a little excitement.
+ui:
+  health: HEALTH
+  temperature: TEMP
+  humidity: HUMIDITY
+  co2: CO2
+  activity: ACTIVITY
+  offline: OFFLINE
+  last_seen: LAST SEEN
+  connection: CONNECTION
+  connected: CONNECTED
+  disconnected: DISCONNECTED
+  waiting: WAITING FOR HOME DATA
+  insufficient_data: NOT ENOUGH DATA
+  battery: BATT
+  wifi: WIFI
+  charging: CHARGING
+  acknowledgement: ACKNOWLEDGED
+  acknowledged: ACK
+  severity:
+    info: NOTICE
+    warning: WARNING
+    critical: CRITICAL
+  notification: NOTIFICATION
+  sleep: SLEEP
+  night: NIGHT
+  scene: SCENE
+  now: NOW
+  since: SINCE
+  unknown: UNKNOWN
+  no_sensors: NO SENSORS
+  no_notification: NO NEW NOTICE
