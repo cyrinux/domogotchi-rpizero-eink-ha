@@ -81,3 +81,27 @@ def test_custom_example_pack_is_consistent():
     for asset in pack.expression_assets.values():
         assert asset.path.is_file()
         assert asset.path.suffix == ".png"
+
+
+def _collect_input_references(value):
+    refs = set()
+    if isinstance(value, str) and value.startswith("!input "):
+        refs.add(value.split(" ", 1)[1])
+    elif isinstance(value, list):
+        for item in value:
+            refs |= _collect_input_references(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            refs |= _collect_input_references(item)
+    return refs
+
+
+def test_blueprint_input_references_are_declared():
+    directory = EXAMPLES / "homeassistant/blueprints/automation/domogotchi"
+    for path in sorted(directory.glob("*.yaml")):
+        data = load_yaml(path)
+        declared = set(data["blueprint"]["input"])
+        references = _collect_input_references(data)
+        assert references <= declared, (
+            f"{path.name}: undeclared inputs {sorted(references - declared)}"
+        )

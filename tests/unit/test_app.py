@@ -370,3 +370,35 @@ def test_scene_application_and_expiry(tmp_path, clock):
     clock.advance(6)
     app.step()
     assert app.scene.name == "home"
+
+
+def test_display_sleep_wakes_with_full_refresh(config, clock):
+    config = replace(
+        config,
+        display=replace(config.display, sleep_after=1.0, min_refresh_interval=0.0),
+    )
+    app = make_app(config, clock)
+    assert app.display.asleep is False
+    clock.advance(2)
+    app.step()
+    assert app.display.asleep is True
+    assert app._display_asleep is True
+    topics = Topics.from_config(config)
+    app.submit_command(command(app, topics.refresh_set, "refresh"))
+    app.step()
+    assert app.display.asleep is False
+    assert app.display.full_refresh_count >= 2
+
+
+def test_normal_changes_use_partial_refresh(config, clock):
+    config = replace(
+        config,
+        display=replace(config.display, min_refresh_interval=0.0),
+        home=replace(config.home, mode="direct"),
+    )
+    app = make_app(config, clock)
+    initial_full = app.display.full_refresh_count
+    clock.advance(1)
+    app.submit_home_state({"sensors": {"temperature": 23}})
+    app.step()
+    assert app.display.full_refresh_count == initial_full  # a later frame may be partial
