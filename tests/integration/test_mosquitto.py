@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import time
+from dataclasses import replace
 from datetime import timedelta
 
 import paho.mqtt.client as mqtt
@@ -371,6 +372,161 @@ def test_reconnects_after_broker_restart(tmp_path, clock):
         collector.stop()
     finally:
         app.stop()
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
+def _start_tls_broker(directory, port):
+    cert = directory / "server.pem"
+    key = directory / "server.key"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    config = directory / "mosquitto-tls.conf"
+    config.write_text(
+        "\n".join(
+            [
+                f"listener {port} 127.0.0.1",
+                "allow_anonymous true",
+                "cafile " + str(cert),
+                "certfile " + str(cert),
+                "keyfile " + str(key),
+                f"log_dest file {directory / 'mosquitto-tls.log'}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    process = subprocess.Popen(
+        [MOSQUITTO, "-c", str(config)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    _wait_port(port, 5.0)
+    return process, cert, key
+
+
+def test_tls_broker_connection(tmp_path, clock):
+    if MOSQUITTO is None:
+        pytest.skip("mosquitto binary is not installed")
+    port = _free_port()
+    directory = tmp_path / "tls-broker"
+    directory.mkdir()
+    process, cert, _key = _start_tls_broker(directory, port)
+    try:
+        config = _config(port, tmp_path, mode="direct", device_id="tls-pet")
+        config = replace(
+            config,
+            mqtt=replace(
+                config.mqtt,
+                host="localhost",
+                tls=replace(config.mqtt.tls, enabled=True, ca_cert=str(cert)),
+            ),
+        )
+        topics = Topics.from_config(config)
+        app = Application(config, clock=clock, display=SimulatedDisplay(config))
+        app.start()
+        assert _pump_until(app, lambda: app.mqtt_connected, 10.0)
+        publisher = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=f"tls-publisher-{time.time_ns()}"
+        )
+        publisher.tls_set(ca_certs=str(cert))
+        publisher.connect("localhost", port, keepalive=10)
+        publisher.loop_start()
+        command = {"emotion": "love", "timestamp": clock.now().isoformat()}
+        publisher.publish(topics.emotion_set, json.dumps(command), qos=1).wait_for_publish(3)
+        assert _pump_until(app, lambda: app.resolved and app.resolved.emotion.value == "love", 10.0)
+        app.stop()
+        publisher.loop_stop()
+        publisher.disconnect()
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+
+def _wait_port6(port, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("::1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def test_ipv6_broker_connection(tmp_path, clock):
+    if MOSQUITTO is None:
+        pytest.skip("mosquitto binary is not installed")
+    port = _free_port()
+    directory = tmp_path / "ipv6-broker"
+    directory.mkdir()
+    config_file = directory / "mosquitto-ipv6.conf"
+    config_file.write_text(
+        "\n".join(
+            [
+                f"listener {port} ::1",
+                "allow_anonymous true",
+                f"log_dest file {directory / 'mosquitto-ipv6.log'}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    process = subprocess.Popen(
+        [MOSQUITTO, "-c", str(config_file)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if not _wait_port6(port):
+        process.terminate()
+        process.wait(timeout=5)
+        pytest.skip("IPv6 loopback is unavailable on this host")
+    try:
+        config = _config(port, tmp_path, mode="direct", device_id="ipv6-pet")
+        config = replace(config, mqtt=replace(config.mqtt, host="::1"))
+        topics = Topics.from_config(config)
+        app = Application(config, clock=clock, display=SimulatedDisplay(config))
+        app.start()
+        assert _pump_until(app, lambda: app.mqtt_connected, 10.0)
+        publisher = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=f"ipv6-publisher-{time.time_ns()}"
+        )
+        publisher.connect("::1", port, keepalive=10)
+        publisher.loop_start()
+        command = {"emotion": "proud", "timestamp": clock.now().isoformat()}
+        publisher.publish(topics.emotion_set, json.dumps(command), qos=1).wait_for_publish(3)
+        assert _pump_until(
+            app, lambda: app.resolved and app.resolved.emotion.value == "proud", 10.0
+        )
+        app.stop()
+        publisher.loop_stop()
+        publisher.disconnect()
+    finally:
         process.terminate()
         try:
             process.wait(timeout=5)
