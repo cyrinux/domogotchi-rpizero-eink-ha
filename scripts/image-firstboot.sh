@@ -84,6 +84,11 @@ if [ -n "$WIFI_SSID" ]; then
   iw reg set "$WIFI_COUNTRY" >/dev/null 2>&1 || true
   log "Configuring Wi-Fi for SSID ${WIFI_SSID}"
   install -d -m 0700 /etc/NetworkManager/system-connections
+  if command -v wpa_passphrase >/dev/null 2>&1; then
+    WIFI_PSK="$(wpa_passphrase "$WIFI_SSID" "$WIFI_PASSWORD" | awk -F= '/^[[:space:]]*psk=/{print $2}' | tr -d '[:space:]')"
+  else
+    WIFI_PSK="$WIFI_PASSWORD"
+  fi
   cat > /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection <<EOF
 [connection]
 id=domogotchi-wifi
@@ -96,7 +101,7 @@ ssid=${WIFI_SSID}
 
 [wifi-security]
 key-mgmt=wpa-psk
-psk=${WIFI_PASSWORD}
+psk=${WIFI_PSK}
 
 [ipv4]
 method=auto
@@ -105,8 +110,18 @@ method=auto
 method=auto
 EOF
   chmod 600 /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection
-  systemctl enable NetworkManager >/dev/null 2>&1 || true
-  systemctl restart NetworkManager >/dev/null 2>&1 || true
+  if command -v nmcli >/dev/null 2>&1; then
+    systemctl enable NetworkManager >/dev/null 2>&1 || true
+    systemctl restart NetworkManager >/dev/null 2>&1 || true
+  else
+    # Older Bullseye images use wpa_supplicant directly.
+    install -d -m 0755 /etc/wpa_supplicant
+    if [ -f "${BOOT_DIR}/wpa_supplicant.conf" ]; then
+      install -m 0600 "${BOOT_DIR}/wpa_supplicant.conf" /etc/wpa_supplicant/wpa_supplicant.conf
+      systemctl enable wpa_supplicant@wlan0 >/dev/null 2>&1 || true
+      systemctl restart wpa_supplicant@wlan0 >/dev/null 2>&1 || true
+    fi
+  fi
   for attempt in $(seq 1 20); do
     if command -v nmcli >/dev/null 2>&1; then
       nmcli connection reload >/dev/null 2>&1 || true

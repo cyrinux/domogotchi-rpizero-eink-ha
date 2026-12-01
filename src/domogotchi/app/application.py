@@ -309,6 +309,9 @@ class Application:
         LOG.info("Domogotchi stopped")
 
     def step(self) -> None:
+        if self.buttons is not None:
+            for action in self.buttons.poll(self.clock.monotonic()):
+                self._button_action(action)
         self._process_queue()
         self.tick()
 
@@ -638,6 +641,7 @@ class Application:
 
     def _button_action(self, action: str) -> None:
         now = self.clock.now()
+        self._dirty = True
         if action == "refresh":
             self._force_refresh = True
         elif action == "acknowledge":

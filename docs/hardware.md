@@ -23,6 +23,23 @@ original ARMv6 Zero.
 No Docker is required on the Pi. Bettercap, monitor mode and the Pwnagotchi
 operating system are not used.
 
+### Dependency availability (ARMv6)
+
+| Component | Pi OS source | Notes |
+| --- | --- | --- |
+| Python 3.9+ | `python3` | Bullseye/Bookworm/Trixie; Python 3.9 is tested by the project |
+| Pillow | `python3-pil` apt (or piwheels wheel) | Avoids compiling on ARMv6 |
+| PyYAML | `python3-yaml` apt | Avoids compiling the C extension |
+| Paho MQTT | `python3-paho-mqtt` apt or pure-Python pip package | No native extension |
+| spidev | `python3-spidev` apt | Optional hardware extra |
+| gpiozero | `python3-gpiozero` apt | Official driver GPIO layer |
+| RPi.GPIO | `python3-rpi.gpio` apt, optional | Buttons; install failure is non-fatal |
+| smbus2 | pip optional extra | Only for the experimental INA219 battery provider |
+
+The installer uses `python3 -m venv --system-site-packages` and installs the
+project with `--no-deps`, so it consumes the Debian packages and does not build
+Pillow/PyYAML natively. This is the recommended path for the original Zero W.
+
 ## E-paper display revisions
 
 | `display.model` | Panel | Resolution | Partial refresh | Driver |

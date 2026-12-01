@@ -54,18 +54,6 @@ blueprint:
             - person
             - device_tracker
             - binary_sensor
-    vacuum_entity:
-      name: Robot vacuum entity (optional use)
-      default: vacuum.none
-      selector:
-        entity:
-          domain: vacuum
-    dishwasher_entity:
-      name: Dishwasher state sensor (optional use)
-      default: sensor.none
-      selector:
-        entity:
-          domain: sensor
 variables:
   device_id: !input device_id
   temperature: "{{ states(temperature_sensor) }}"
@@ -85,8 +73,6 @@ trigger:
       - !input water_leak_sensor
       - !input smoke_sensor
       - !input presence_entity
-      - !input vacuum_entity
-      - !input dishwasher_entity
 condition: []
 action:
   - service: mqtt.publish
@@ -117,12 +103,6 @@ action:
               ),
               'water_leak': {'value': is_state(water_leak_sensor, 'on')},
               'smoke': {'value': is_state(smoke_sensor, 'on')}
-            },
-            'activities': {
-              'vacuum': states(vacuum_entity)
-            },
-            'tasks': {
-              'dishwasher': states(dishwasher_entity)
             },
             'security': {
               'water_leak': is_state(water_leak_sensor, 'on'),

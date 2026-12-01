@@ -337,3 +337,36 @@ def test_state_topic_is_not_republished_every_tick(config, clock):
     clock.advance(61)
     app.step()
     assert len(app.transport.messages(topics.state)) == initial + 1
+
+
+def test_button_actions_use_same_queue_semantics(direct_config, clock):
+    app = make_app(direct_config, clock)
+    app._button_action("next_character")
+    app.step()
+    assert app.character_id == "ghost"
+    app._button_action("next_mode")
+    app.step()
+    assert app.mode_override == "pet"
+    app._button_action("emotion:love")
+    app.step()
+    assert app.resolved.emotion.value == "love"
+
+
+def test_scene_application_and_expiry(tmp_path, clock):
+    config = make_config(
+        tmp_path,
+        home={"mode": "direct"},
+        scenes={
+            "movie": {"emotion": "love", "message": "Movie time!", "mode": "night", "duration": 5}
+        },
+    )
+    app = make_app(config, clock)
+    topics = Topics.from_config(config)
+    app.submit_command(command(app, topics.scene_set, "movie"))
+    app.step()
+    assert app.scene.name == "movie"
+    assert app.resolved.emotion.value == "love"
+    assert app.display_mode == "night"
+    clock.advance(6)
+    app.step()
+    assert app.scene.name == "home"

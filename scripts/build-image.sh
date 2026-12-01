@@ -28,7 +28,6 @@ IMAGE_SOURCE=""
 OUTPUT=""
 COMPRESS_XZ=0
 SKIP_WIFI=0
-SKIP_MQTT=0
 SSH_ENABLED=1
 
 WIFI_SSID="${WIFI_SSID:-}"
@@ -86,7 +85,6 @@ Options:
   --mqtt-port PORT          broker port (default 1883)
   --mqtt-username USER      broker username
   --mqtt-password PASS      broker password (prefer prompt or MQTT_PASSWORD env)
-  --skip-mqtt               leave the example broker settings for later editing
   --keep-workdir            keep the temporary work directory
   -h, --help
 EOF
@@ -119,7 +117,6 @@ while [ "$#" -gt 0 ]; do
     --mqtt-port) MQTT_PORT="$2"; shift 2 ;;
     --mqtt-username) MQTT_USERNAME="$2"; shift 2 ;;
     --mqtt-password) MQTT_PASSWORD="$2"; shift 2 ;;
-    --skip-mqtt) SKIP_MQTT=1; shift ;;
     --keep-workdir) KEEP_WORKDIR=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
@@ -152,7 +149,7 @@ if [ -z "$PI_PASSWORD" ]; then
     GENERATED_PASSWORD=1
   fi
 fi
-if [ "$SKIP_MQTT" -eq 0 ] && [ -z "$MQTT_PASSWORD" ] && [ -t 0 ]; then
+if [ -z "$MQTT_PASSWORD" ] && [ -t 0 ]; then
   read -r -s -p "MQTT password (empty = no password): " MQTT_PASSWORD; echo
 fi
 

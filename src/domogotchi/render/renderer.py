@@ -354,7 +354,7 @@ class Renderer:
                 canvas.text(hint, footer.x, footer.y, scale=scale)
             expiry = ""
             if notification and notification.expires_at:
-                expiry = notification.expires_at.strftime("%H:%M")
+                expiry = notification.expires_at.astimezone(context.now.tzinfo).strftime("%H:%M")
             canvas.text(expiry, footer.right, footer.y, scale=scale, anchor="right")
 
     def _night(self, canvas: Canvas, context: RenderContext) -> None:
@@ -500,4 +500,5 @@ class Renderer:
         moment = context.last_home_update
         if moment is None:
             return self._label(context, "unknown")
-        return moment.strftime("%d/%m %H:%M")
+        local = moment.astimezone(context.now.tzinfo)
+        return local.strftime("%d/%m %H:%M")

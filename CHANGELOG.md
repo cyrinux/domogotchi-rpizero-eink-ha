@@ -57,7 +57,8 @@ Initial release.
   dd-able `.img`/`.img.xz` with first-boot installation.
 - Example configurations (automatic and simulator), a Home Assistant package
   that aggregates selected sensors into structured MQTT home state, and
-  fourteen automation blueprints covering the requested scenarios.
+  fourteen automation blueprints covering the requested scenarios, including a
+  setup blueprint for automatic-mode home state publication.
 - Unit tests with an injected clock, Mosquitto integration tests, rendering
   snapshots, simulator HTTP tests, GitHub Actions CI, Docker-based desktop
   simulator, architecture/hardware/configuration/MQTT/HA/character/health/

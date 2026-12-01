@@ -792,13 +792,17 @@ def _parse_buttons(data: Any) -> tuple[ButtonConfig, ...]:
         edge = _text(item.get("edge"), f"{path}.edge", default="falling").lower()
         if edge not in ("rising", "falling", "both"):
             raise ConfigError(f"{path}.edge", "must be rising, falling or both")
+        bounce_ms = _integer(item.get("bounce_ms"), f"{path}.bounce_ms", 250)
+        long_press_ms = _integer(item.get("long_press_ms"), f"{path}.long_press_ms", 0)
+        if bounce_ms < 0 or long_press_ms < 0:
+            raise ConfigError(f"{path}.bounce_ms", "button timings must not be negative")
         buttons.append(
             ButtonConfig(
                 pin=pin,
                 action=action,
                 edge=edge,
-                bounce_ms=_integer(item.get("bounce_ms"), f"{path}.bounce_ms", 250),
-                long_press_ms=_integer(item.get("long_press_ms"), f"{path}.long_press_ms", 0),
+                bounce_ms=bounce_ms,
+                long_press_ms=long_press_ms,
             )
         )
     return tuple(buttons)
