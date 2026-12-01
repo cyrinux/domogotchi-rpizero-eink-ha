@@ -40,6 +40,7 @@ dev = [
   "pytest>=8,<10",
   "pytest-timeout>=2.2",
   "ruff>=0.9",
+  "Jinja2>=3.1",
 ]
 docs = []
 all = [
@@ -49,6 +50,7 @@ all = [
   "pytest>=8,<10",
   "pytest-timeout>=2.2",
   "ruff>=0.9",
+  "Jinja2>=3.1",
 ]
 
 [project.scripts]

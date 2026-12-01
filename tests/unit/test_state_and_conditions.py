@@ -174,3 +174,37 @@ def test_parse_condition_forms_and_errors():
         parse_condition({"all": []})
     with pytest.raises(ConditionSyntaxError):
         parse_condition({"sensor": "co2", "on_missing": "banana", "above": 1})
+
+
+def test_present_absent_false_semantics():
+    assert (
+        Leaf("x", "present", False).evaluate(reading(1), active=False, rule_hysteresis=0)
+        is Truth.FALSE
+    )
+    assert (
+        Leaf("x", "present", False).evaluate(reading(None), active=False, rule_hysteresis=0)
+        is Truth.TRUE
+    )
+    assert (
+        Leaf("x", "absent", False).evaluate(reading(1), active=False, rule_hysteresis=0)
+        is Truth.TRUE
+    )
+    assert (
+        Leaf("x", "absent", False).evaluate(reading(None), active=False, rule_hysteresis=0)
+        is Truth.FALSE
+    )
+
+
+def test_parse_operator_aliases_and_membership():
+    leaf = parse_condition({"sensor": "x", "op": ">", "value": 10})
+    assert isinstance(leaf, Leaf)
+    assert leaf.op == "above"
+    assert leaf.evaluate(reading(11), active=False, rule_hysteresis=0) is Truth.TRUE
+    in_leaf = parse_condition({"sensor": "presence", "in": ["home", "arriving"]})
+    assert in_leaf.evaluate(reading("home"), active=False, rule_hysteresis=0) is Truth.TRUE
+    not_in_leaf = parse_condition({"sensor": "presence", "not_in": ["away"]})
+    assert not_in_leaf.evaluate(reading("home"), active=False, rule_hysteresis=0) is Truth.TRUE
+    with pytest.raises(ConditionSyntaxError):
+        parse_condition({"sensor": "x", "op": "~", "value": 1})
+    with pytest.raises(ConditionSyntaxError):
+        parse_condition({"sensor": "x", "above": 1, "bogus": 2})

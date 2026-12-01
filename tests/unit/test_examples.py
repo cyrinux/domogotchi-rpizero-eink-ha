@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import jinja2
 import yaml
 
 from domogotchi.characters.custom import load_character_pack
@@ -105,3 +106,29 @@ def test_blueprint_input_references_are_declared():
         assert references <= declared, (
             f"{path.name}: undeclared inputs {sorted(references - declared)}"
         )
+
+
+def _template_strings(value):
+    if isinstance(value, str) and ("{{" in value or "{%" in value):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _template_strings(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _template_strings(item)
+
+
+def test_home_assistant_jinja_templates_compile():
+    environment = jinja2.Environment()
+    paths = [EXAMPLES / "homeassistant/packages/domogotchi_home_state.yaml"]
+    paths.extend(
+        sorted((EXAMPLES / "homeassistant/blueprints/automation/domogotchi").glob("*.yaml"))
+    )
+    templates = 0
+    for path in paths:
+        data = load_yaml(path)
+        for template in _template_strings(data):
+            environment.parse(template)
+            templates += 1
+    assert templates >= 10

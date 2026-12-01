@@ -274,3 +274,17 @@ def test_config_file_path_errors(tmp_path):
     config = load_config(path)
     assert config.device.id == "test"
     assert config.source_path == path.resolve()
+
+
+def test_environment_language_and_button_character_validation(tmp_path):
+    from domogotchi.config.loader import load_config
+
+    path = tmp_path / "config.yaml"
+    path.write_text("buttons:\n  - pin: 5\n    action: character:missing\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unknown character"):
+        load_config(path)
+    from domogotchi.config.loader import _apply_environment
+
+    config = load_config_from_dict({}, base_dir=tmp_path)
+    with pytest.raises(ConfigError, match="DOMOGOTCHI_LANGUAGE"):
+        _apply_environment(config, {"DOMOGOTCHI_LANGUAGE": "de"}, tmp_path)

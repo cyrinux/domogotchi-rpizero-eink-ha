@@ -75,11 +75,8 @@ class Leaf:
             expected = normalize_bool(self.value)
             if expected is None:
                 return Truth.UNKNOWN
-            present = reading.available
-            result = present if self.op == "present" else not present
-            if not expected:
-                result = not result
-            return Truth.TRUE if result else Truth.FALSE
+            wanted_present = expected if self.op == "present" else not expected
+            return Truth.TRUE if reading.available is wanted_present else Truth.FALSE
         if not reading.available:
             return self._missing_result()
         if self.op in NUMERIC_OPS:
@@ -258,7 +255,8 @@ def parse_condition(data: Any, path: str = "when") -> Condition:
         return Leaf(sensor_key, "absent", absent, hysteresis, on_missing)
 
     if explicit_op is not None:
-        op = OP_ALIASES.get(normalize_key(explicit_op), normalize_key(explicit_op))
+        raw_op = str(explicit_op).strip()
+        op = OP_ALIASES.get(raw_op, OP_ALIASES.get(normalize_key(raw_op), normalize_key(raw_op)))
         if op not in NUMERIC_OPS | EQUALITY_OPS:
             raise ConditionSyntaxError(f"{path}.op: unsupported operator {explicit_op!r}")
         if explicit_value is None:

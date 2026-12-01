@@ -180,6 +180,15 @@ def load_config_from_dict(
             f"unknown character pack {device.character!r}; available: "
             f"{', '.join(sorted(available_ids))}",
         )
+    for button in buttons:
+        if button.action.startswith("character:"):
+            character_id = button.action.split(":", 1)[1]
+            if character_id not in available_ids:
+                raise ConfigError(
+                    f"buttons[{button.pin}].action",
+                    f"unknown character pack {character_id!r}; available: "
+                    f"{', '.join(sorted(available_ids))}",
+                )
     if device.language not in available_languages():
         raise ConfigError(
             "device.language",
@@ -947,7 +956,14 @@ def _apply_environment(config: Config, env: Mapping[str, str], base_dir: Path) -
     if env.get("DOMOGOTCHI_DEVICE_NAME"):
         device = replace(device, name=env["DOMOGOTCHI_DEVICE_NAME"].strip())
     if env.get("DOMOGOTCHI_LANGUAGE"):
-        device = replace(device, language=env["DOMOGOTCHI_LANGUAGE"].strip().lower())
+        language = env["DOMOGOTCHI_LANGUAGE"].strip().lower()
+        if language not in available_languages():
+            raise ConfigError(
+                "DOMOGOTCHI_LANGUAGE",
+                f"unknown language {language!r}; available: "
+                f"{', '.join(sorted(available_languages()))}",
+            )
+        device = replace(device, language=language)
     if env.get("DOMOGOTCHI_MQTT_HOST"):
         mqtt = replace(mqtt, host=env["DOMOGOTCHI_MQTT_HOST"].strip())
     if env.get("DOMOGOTCHI_MQTT_PORT"):
