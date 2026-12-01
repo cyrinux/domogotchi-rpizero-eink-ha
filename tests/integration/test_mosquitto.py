@@ -532,3 +532,63 @@ def test_ipv6_broker_connection(tmp_path, clock):
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             process.kill()
+
+
+def test_authenticated_broker(tmp_path, clock):
+    if MOSQUITTO is None or shutil.which("mosquitto_passwd") is None:
+        pytest.skip("mosquitto/mosquitto_passwd is not installed")
+    port = _free_port()
+    directory = tmp_path / "auth-broker"
+    directory.mkdir()
+    password_file = directory / "passwords"
+    subprocess.run(
+        ["mosquitto_passwd", "-b", "-c", str(password_file), "pet", "broker-secret"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    config_file = directory / "mosquitto-auth.conf"
+    config_file.write_text(
+        "\n".join(
+            [
+                f"listener {port} 127.0.0.1",
+                "allow_anonymous false",
+                "password_file " + str(password_file),
+                f"log_dest file {directory / 'mosquitto-auth.log'}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    process = subprocess.Popen(
+        [MOSQUITTO, "-c", str(config_file)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    _wait_port(port, 5.0)
+    try:
+        config = _config(port, tmp_path, mode="direct", device_id="auth-pet")
+        config = replace(
+            config, mqtt=replace(config.mqtt, username="pet", password="broker-secret")
+        )
+        topics = Topics.from_config(config)
+        app = Application(config, clock=clock, display=SimulatedDisplay(config))
+        app.start()
+        assert _pump_until(app, lambda: app.mqtt_connected, 10.0)
+        publisher = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=f"auth-publisher-{time.time_ns()}"
+        )
+        publisher.username_pw_set("pet", "broker-secret")
+        publisher.connect("127.0.0.1", port, keepalive=10)
+        publisher.loop_start()
+        command = {"emotion": "sick", "timestamp": clock.now().isoformat()}
+        publisher.publish(topics.emotion_set, json.dumps(command), qos=1).wait_for_publish(3)
+        assert _pump_until(app, lambda: app.resolved and app.resolved.emotion.value == "sick", 10.0)
+        app.stop()
+        publisher.loop_stop()
+        publisher.disconnect()
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
