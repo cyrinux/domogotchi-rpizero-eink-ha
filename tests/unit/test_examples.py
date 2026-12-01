@@ -1,0 +1,83 @@
+"""Validate example configuration, HA package and blueprint YAML files."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from domogotchi.characters.custom import load_character_pack
+from domogotchi.config.loader import load_config
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "examples"
+
+
+class _InputLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_input(loader, node):
+    if isinstance(node, yaml.ScalarNode):
+        return f"!input {loader.construct_scalar(node)}"
+    if isinstance(node, yaml.SequenceNode):
+        return [f"!input {value}" for value in loader.construct_sequence(node)]
+    return "!input"
+
+
+_InputLoader.add_constructor("!input", _construct_input)
+
+
+def load_yaml(path: Path):
+    with path.open("r", encoding="utf-8") as handle:
+        return yaml.load(handle, Loader=_InputLoader)
+
+
+def test_example_configs_validate():
+    for name in ("config.yaml", "config.simulator.yaml"):
+        config = load_config(EXAMPLES / name)
+        assert config.source_path == (EXAMPLES / name).resolve()
+        assert config.device.id
+        assert config.display.effective_width >= 32
+        assert config.home.mode in {"direct", "automatic"}
+
+
+def test_home_assistant_package_is_well_formed():
+    data = load_yaml(EXAMPLES / "homeassistant/packages/domogotchi_home_state.yaml")
+    assert isinstance(data, dict)
+    automations = data["automation"]
+    assert isinstance(automations, list) and automations
+    automation = automations[0]
+    assert automation["id"] == "domogotchi_publish_home_state"
+    assert automation["trigger"]
+    assert automation["action"]
+    payload = automation["action"][0]["data"]["payload"]
+    assert "tojson" in payload
+    assert automation["action"][0]["data"]["topic"] == "domogotchi/home/state"
+
+
+def test_all_blueprints_are_well_formed():
+    directory = EXAMPLES / "homeassistant/blueprints/automation/domogotchi"
+    files = sorted(directory.glob("*.yaml"))
+    assert len(files) == 14
+    for path in files:
+        data = load_yaml(path)
+        assert isinstance(data, dict), path
+        blueprint = data["blueprint"]
+        assert blueprint["domain"] == "automation", path
+        assert blueprint["name"], path
+        assert isinstance(blueprint.get("input"), dict) and blueprint["input"], path
+        assert data.get("trigger"), path
+        assert data.get("action"), path
+        assert data.get("mode"), path
+        assert "mqtt.publish" in yaml.safe_dump(data), path
+        assert blueprint.get("source_url", "").endswith(path.name), path
+
+
+def test_custom_example_pack_is_consistent():
+    pack = load_character_pack(ROOT / "characters" / "pixel-blob")
+    assert pack.id == "pixel-blob"
+    assert len(pack.available_emotions()) == 19
+    for asset in pack.expression_assets.values():
+        assert asset.path.is_file()
+        assert asset.path.suffix == ".png"

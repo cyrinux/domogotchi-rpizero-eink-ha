@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence, Union
 
 from domogotchi.domain.state import SensorReading
 from domogotchi.utils import normalize_bool, normalize_key
@@ -69,7 +69,8 @@ class Leaf:
     hysteresis: Optional[float] = None
     on_missing: Optional[str] = None
 
-    def evaluate(self, reading: SensorReading, *, active: bool, rule_hysteresis: float) -> Truth:
+    def evaluate(self, reading_lookup, *, active: bool, rule_hysteresis: float) -> Truth:
+        reading = reading_lookup(self.sensor) if callable(reading_lookup) else reading_lookup
         if self.op in {"present", "absent"}:
             expected = normalize_bool(self.value)
             if expected is None:
@@ -113,7 +114,11 @@ class Leaf:
             return Truth.TRUE if any(_equal(reading, option) for option in options) else Truth.FALSE
         if self.op == "not_in":
             options = self.value if isinstance(self.value, (list, tuple, set)) else [self.value]
-            return Truth.TRUE if not any(_equal(reading, option) for option in options) else Truth.FALSE
+            return (
+                Truth.TRUE
+                if not any(_equal(reading, option) for option in options)
+                else Truth.FALSE
+            )
         return Truth.UNKNOWN
 
     def _missing_result(self) -> Truth:
@@ -138,7 +143,10 @@ class All:
     children: tuple[Condition, ...]
 
     def evaluate(self, reading_lookup, *, active: bool, rule_hysteresis: float) -> Truth:
-        results = [child.evaluate(reading_lookup, active=active, rule_hysteresis=rule_hysteresis) for child in self.children]
+        results = [
+            child.evaluate(reading_lookup, active=active, rule_hysteresis=rule_hysteresis)
+            for child in self.children
+        ]
         if any(result is Truth.FALSE for result in results):
             return Truth.FALSE
         if all(result is Truth.TRUE for result in results):
@@ -152,11 +160,14 @@ class All:
 
 
 @dataclass(frozen=True)
-class Any:
+class AnyOf:
     children: tuple[Condition, ...]
 
     def evaluate(self, reading_lookup, *, active: bool, rule_hysteresis: float) -> Truth:
-        results = [child.evaluate(reading_lookup, active=active, rule_hysteresis=rule_hysteresis) for child in self.children]
+        results = [
+            child.evaluate(reading_lookup, active=active, rule_hysteresis=rule_hysteresis)
+            for child in self.children
+        ]
         if any(result is Truth.TRUE for result in results):
             return Truth.TRUE
         if all(result is Truth.FALSE for result in results):
@@ -186,7 +197,7 @@ class Not:
         return f"{pad}NOT:\n{self.child.describe(indent + 1)}"
 
 
-Condition = Leaf | All | Any | Not
+Condition = Union[Leaf, All, AnyOf, Not]
 
 
 def parse_condition(data: Any, path: str = "when") -> Condition:
@@ -198,7 +209,7 @@ def parse_condition(data: Any, path: str = "when") -> Condition:
         if key in AND_KEYS:
             return All(tuple(_children(keys[key], f"{path}.all")))
         if key in OR_KEYS:
-            return Any(tuple(_children(keys[key], f"{path}.any")))
+            return AnyOf(tuple(_children(keys[key], f"{path}.any")))
         if key in NOT_KEYS:
             return Not(parse_condition(keys[key], f"{path}.not"))
 
@@ -213,9 +224,7 @@ def parse_condition(data: Any, path: str = "when") -> Condition:
     if on_missing is not None:
         on_missing = normalize_key(on_missing)
         if on_missing not in MISSING_MODES:
-            raise ConditionSyntaxError(
-                f"{path}.on_missing: must be one of {sorted(MISSING_MODES)}"
-            )
+            raise ConditionSyntaxError(f"{path}.on_missing: must be one of {sorted(MISSING_MODES)}")
 
     hysteresis = keys.pop("hysteresis", None)
     if hysteresis is not None:
@@ -237,14 +246,10 @@ def parse_condition(data: Any, path: str = "when") -> Condition:
         if key in NUMERIC_OPS or key in EQUALITY_OPS or key in OP_ALIASES
     }
     other = {
-        key: value
-        for key, value in keys.items()
-        if key not in operators and key not in {"unit"}
+        key: value for key, value in keys.items() if key not in operators and key not in {"unit"}
     }
     if other:
-        raise ConditionSyntaxError(
-            f"{path}: unknown leaf option(s) {', '.join(sorted(other))}"
-        )
+        raise ConditionSyntaxError(f"{path}: unknown leaf option(s) {', '.join(sorted(other))}")
     if present is not None and absent is not None:
         raise ConditionSyntaxError(f"{path}: use either 'present' or 'absent', not both")
     if present is not None:
@@ -263,9 +268,7 @@ def parse_condition(data: Any, path: str = "when") -> Condition:
         return Leaf(sensor_key, op, explicit_value, hysteresis, on_missing)
 
     if len(operators) == 0:
-        raise ConditionSyntaxError(
-            f"{path}: expected one of {sorted(NUMERIC_OPS | EQUALITY_OPS)}"
-        )
+        raise ConditionSyntaxError(f"{path}: expected one of {sorted(NUMERIC_OPS | EQUALITY_OPS)}")
     if len(operators) > 1:
         raise ConditionSyntaxError(
             f"{path}: only one operator is allowed per leaf ({', '.join(sorted(operators))})"

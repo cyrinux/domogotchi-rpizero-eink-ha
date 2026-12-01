@@ -1,0 +1,84 @@
+blueprint:
+  name: Domogotchi – weather-based moods
+  description: Optional moods based on the weather condition and temperature.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/weather_moods.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    weather_entity:
+      name: Weather entity
+      selector:
+        entity:
+          domain: weather
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: state
+    entity_id: !input weather_entity
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state in ['sunny', 'clear', 'clear-night'] }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"happy","duration":600,"message":"A calm home is a happy home."}
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state in ['rainy', 'pouring', 'fog'] }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"sad","duration":600,"message":"Rain outside, cozy inside."}
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state in ['snowy', 'snowy-rainy'] }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"excited","duration":600,"message":"Snow! The house feels magical."}
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state in ['lightning', 'lightning-rainy'] }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"worried","duration":600,"message":"I feel a storm coming."}
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state == 'windy' or trigger.to_state.state == 'windy-variant' }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"uncomfortable","duration":600,"message":"The wind is rattling the windows."}
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.attributes.temperature | default(20) | float > 28 }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"sweating","duration":600,"message":"Phew! Even my pixels are sweating."}

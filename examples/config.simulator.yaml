@@ -1,0 +1,35 @@
+# Simulator-only configuration for desktop development.
+# Run:  domogotchi simulate --config examples/config.simulator.yaml
+version: 1
+device:
+  id: simulator
+  name: Simulator Pet
+  language: en
+  character: cat
+  persist_runtime: false
+display:
+  model: simulator
+  width: 250
+  height: 122
+  orientation: 0
+  show_clock: true
+  show_weather: true
+mqtt:
+  enabled: false
+home:
+  mode: direct
+  night:
+    enabled: true
+    start: "22:00"
+    end: "07:00"
+battery:
+  provider: mock
+simulator:
+  host: 127.0.0.1
+  port: 8080
+  open_browser: false
+  save_frames: false
+  frames_dir: simulator-frames
+logging:
+  level: INFO
+  format: text

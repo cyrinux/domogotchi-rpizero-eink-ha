@@ -1,0 +1,323 @@
+"""MQTT integration tests against a real Mosquitto broker.
+
+These tests are skipped when the ``mosquitto`` binary is not installed.  CI
+installs it explicitly; they are also runnable on a desktop with Mosquitto.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import socket
+import subprocess
+import time
+from datetime import timedelta
+
+import paho.mqtt.client as mqtt
+import pytest
+
+from domogotchi.app.application import Application
+from domogotchi.config.loader import load_config_from_dict
+from domogotchi.hardware.base import SimulatedDisplay
+from domogotchi.mqtt.topics import Topics
+
+pytestmark = pytest.mark.integration
+
+MOSQUITTO = shutil.which("mosquitto")
+
+
+@pytest.fixture(scope="module")
+def broker(tmp_path_factory):
+    if MOSQUITTO is None:
+        pytest.skip("mosquitto binary is not installed")
+    directory = tmp_path_factory.mktemp("mosquitto")
+    port = _free_port()
+    config = directory / "mosquitto.conf"
+    config.write_text(
+        "\n".join(
+            [
+                f"listener {port} 127.0.0.1",
+                "allow_anonymous true",
+                "persistence false",
+                f"log_dest file {directory / 'mosquitto.log'}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    process = subprocess.Popen(
+        [MOSQUITTO, "-c", str(config)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    _wait_port(port, 5.0)
+    yield port
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _wait_port(port: int, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError(f"mosquitto did not listen on port {port}")
+
+
+def _wait_until(predicate, timeout=8.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class Collector:
+    def __init__(self, port: int):
+        self.messages: list[tuple[str, str, bool]] = []
+        self.client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=f"test-{time.time_ns()}"
+        )
+        self.client.on_message = self._on_message
+        self.client.connect("127.0.0.1", port, keepalive=10)
+        self.client.loop_start()
+
+    def _on_message(self, client, userdata, message):
+        self.messages.append(
+            (message.topic, message.payload.decode("utf-8", "replace"), bool(message.retain))
+        )
+
+    def subscribe(self, topic: str) -> None:
+        self.client.subscribe(topic, qos=1)
+
+    def matching(self, topic: str) -> list[tuple[str, str, bool]]:
+        return [item for item in self.messages if item[0] == topic]
+
+    def stop(self) -> None:
+        self.client.loop_stop()
+        self.client.disconnect()
+
+
+def _config(
+    port: int,
+    tmp_path,
+    *,
+    rules=(),
+    mode="automatic",
+    mqtt_password=None,
+    device_id="integration-pet",
+):
+    data = {
+        "device": {
+            "id": device_id,
+            "persist_runtime": False,
+            "state_file": str(tmp_path / "runtime.json"),
+        },
+        "display": {"model": "simulator"},
+        "home": {"mode": mode, "rules": list(rules)},
+        "battery": {"provider": "mock"},
+        "logging": {"level": "WARNING"},
+        "mqtt": {
+            "host": "127.0.0.1",
+            "port": port,
+            "prefix": "domogotchi",
+            "qos": 1,
+            "command_max_age": 300,
+            "reconnect_min": 1,
+            "reconnect_max": 2,
+        },
+        "notifications": {
+            "max_lifetime": 3600,
+            "default_duration": 120,
+            "warning_duration": 120,
+            "critical_duration": 180,
+        },
+    }
+    return load_config_from_dict(data, base_dir=tmp_path)
+
+
+def _pump_until(app, predicate, timeout=8.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.step()
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _make_app(config, clock):
+    app = Application(config, clock=clock, display=SimulatedDisplay(config))
+    app.start()
+    assert _pump_until(app, lambda: app.mqtt_connected, 8.0), "app did not connect to broker"
+    app.step()
+    return app
+
+
+def test_retained_stale_command_is_ignored(broker, tmp_path, clock):
+    config = _config(broker, tmp_path, mode="direct", device_id="stale-pet")
+    topics = Topics.from_config(config)
+    publisher = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2, client_id=f"publisher-{time.time_ns()}"
+    )
+    publisher.connect("127.0.0.1", broker)
+    publisher.loop_start()
+    stale = json.dumps(
+        {"emotion": "love", "timestamp": (clock.now() - timedelta(hours=2)).isoformat()}
+    )
+    publisher.publish(topics.emotion_set, stale, qos=1, retain=True).wait_for_publish(2)
+    time.sleep(0.2)
+    app = _make_app(config, clock)
+    assert app.manual_request is None
+    assert _wait_until(lambda: app.resolved is not None)
+    assert app.resolved.emotion.value == "happy"
+    app.stop()
+    publisher.loop_stop()
+    publisher.disconnect()
+
+
+def test_command_state_and_availability(broker, tmp_path, clock):
+    config = _config(broker, tmp_path, mode="direct", device_id="command-pet")
+    topics = Topics.from_config(config)
+    collector = Collector(broker)
+    collector.subscribe(topics.state)
+    collector.subscribe(topics.availability)
+    collector.subscribe(f"{config.mqtt.discovery_prefix}/#")
+    app = _make_app(config, clock)
+    assert _wait_until(lambda: collector.matching(topics.state), 8.0)
+    assert _wait_until(lambda: collector.matching(topics.availability), 8.0)
+    availability = collector.matching(topics.availability)[-1]
+    assert availability[1] == "online"
+    # Live availability messages are delivered with retain=false; a late
+    # subscriber receives the retained copy and can verify retention.
+    late = Collector(broker)
+    late.subscribe(topics.availability)
+    assert _wait_until(lambda: late.matching(topics.availability), 8.0)
+    assert late.matching(topics.availability)[-1][2] is True
+
+    publisher = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2, client_id=f"publisher-{time.time_ns()}"
+    )
+    publisher.connect("127.0.0.1", broker)
+    publisher.loop_start()
+    command = {"emotion": "proud", "message": "Dishes done", "timestamp": clock.now().isoformat()}
+    publisher.publish(topics.emotion_set, json.dumps(command), qos=1).wait_for_publish(2)
+    assert _pump_until(app, lambda: app.resolved and app.resolved.emotion.value == "proud", 8.0)
+    app.step()
+    assert _wait_until(
+        lambda: any(
+            json.loads(payload).get("emotion") == "proud"
+            for _, payload, _ in collector.matching(topics.state)
+        ),
+        8.0,
+    )
+    app.stop()
+    assert _wait_until(
+        lambda: any(
+            payload == "offline" for _, payload, _ in collector.matching(topics.availability)
+        ),
+        8.0,
+    )
+    publisher.loop_stop()
+    publisher.disconnect()
+    collector.stop()
+    late.stop()
+
+
+def test_home_state_rules_and_ha_birth_rediscovery(broker, tmp_path, clock):
+    rules = [
+        {
+            "id": "co2_high",
+            "when": {"sensor": "co2", "above": 1200},
+            "emotion": "sick",
+            "for": 30,
+            "hysteresis": 300,
+            "notify": {"title": "CO2", "message": "Open a window", "severity": "warning"},
+        }
+    ]
+    config = _config(broker, tmp_path, rules=rules, device_id="rule-pet")
+    topics = Topics.from_config(config)
+    collector = Collector(broker)
+    collector.subscribe(topics.state)
+    collector.subscribe(f"{config.mqtt.discovery_prefix}/#")
+    app = _make_app(config, clock)
+    assert _wait_until(lambda: len(collector.messages) >= 10, 8.0)
+    discovery_count = len([item for item in collector.messages if "/config" in item[0]])
+
+    publisher = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2, client_id=f"publisher-{time.time_ns()}"
+    )
+    publisher.connect("127.0.0.1", broker)
+    publisher.loop_start()
+    publisher.publish(
+        config.home_state_topic,
+        json.dumps(
+            {
+                "timestamp": clock.now().isoformat(),
+                "sensors": {"co2": 1400, "temperature": 21, "humidity": 50},
+                "presence": "home",
+            }
+        ),
+        qos=1,
+    ).wait_for_publish(2)
+    assert _pump_until(app, lambda: app.home.numeric("co2") == 1400, 8.0)
+    clock.advance(31)
+    app.step()
+    assert app.resolved.emotion.value == "sick"
+    assert _pump_until(app, lambda: app.notifications.current(app.clock.now()) is not None, 8.0)
+
+    publisher.publish(
+        config.home_state_topic, json.dumps({"sensors": {"co2": 800}}), qos=1
+    ).wait_for_publish(2)
+    assert _pump_until(app, lambda: app.home.numeric("co2") == 800, 8.0)
+    app.step()
+    # The CO2 rule cleared, but its warning notification is still stored.
+    # Acknowledge it before expecting the normal pet mood.
+    publisher.publish(topics.acknowledge_set, "all", qos=1).wait_for_publish(2)
+    assert _pump_until(app, lambda: app.notifications.current(app.clock.now()) is None, 8.0)
+    app.step()
+    assert app.resolved.emotion.value == "happy"
+
+    publisher.publish(config.mqtt.ha_status_topic, "online", qos=1)
+    assert _pump_until(
+        app,
+        lambda: (
+            len([item for item in collector.messages if "/config" in item[0]]) > discovery_count
+        ),
+        8.0,
+    )
+    app.stop()
+    publisher.loop_stop()
+    publisher.disconnect()
+    collector.stop()
+
+
+def test_two_devices_have_distinct_discovery_topics(broker, tmp_path, clock):
+    config_a = _config(broker, tmp_path, mode="direct", device_id="pet-a")
+    config_b = _config(broker, tmp_path, mode="direct", device_id="pet-b")
+    collector = Collector(broker)
+    collector.subscribe("homeassistant/#")
+    app_a = _make_app(config_a, clock)
+    app_b = _make_app(config_b, clock)
+    assert _wait_until(
+        lambda: (
+            any("domogotchi_pet-a" in topic for topic, _, _ in collector.messages)
+            and any("domogotchi_pet-b" in topic for topic, _, _ in collector.messages)
+        ),
+        8.0,
+    )
+    app_a.stop()
+    app_b.stop()
+    collector.stop()

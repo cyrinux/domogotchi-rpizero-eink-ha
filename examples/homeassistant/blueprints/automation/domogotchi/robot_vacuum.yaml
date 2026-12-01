@@ -1,0 +1,46 @@
+blueprint:
+  name: Domogotchi – robot vacuum activity
+  description: Busy while the robot vacuum is cleaning, happy when it docks.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/robot_vacuum.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    vacuum_entity:
+      name: Robot vacuum entity
+      selector:
+        entity:
+          domain: vacuum
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: state
+    entity_id: !input vacuum_entity
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state in ['cleaning', 'returning'] }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"busy","duration":1800,"message":"The robots are cleaning!"}
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state in ['docked', 'idle'] }}
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"happy","duration":120,"message":"The floor is getting fancy."}

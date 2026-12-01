@@ -47,6 +47,8 @@ class DisplayConfig:
     partial_refresh_limit: int = 80
     sleep_after: float = 0.0
     sleep_at_night: bool = False
+    show_clock: bool = True
+    show_weather: bool = False
 
     @property
     def info(self) -> DisplayInfo:
@@ -122,6 +124,7 @@ class QuietHoursConfig:
 
 @dataclass(frozen=True)
 class HomeConfig:
+    mode: str = "direct"
     rules: tuple[RuleConfig, ...] = ()
     default_emotion: Emotion = Emotion.HAPPY
     bored_after: float = 1800.0
@@ -241,7 +244,7 @@ class Config:
     characters: CharactersConfig = field(default_factory=CharactersConfig)
     scenes: Mapping[str, Scene] = field(default_factory=dict)
     source_path: Optional[Path] = None
-    base_dir: Path = Path.cwd()
+    base_dir: Path = field(default_factory=Path.cwd)
 
     def safe_dict(self) -> dict[str, Any]:
         """Configuration representation for diagnostics; secrets are redacted."""

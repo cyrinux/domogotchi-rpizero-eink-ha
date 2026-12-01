@@ -102,7 +102,9 @@ def parse_time_of_day(value: Any) -> time:
     return time(hour, minute, second)
 
 
-def time_in_windows(moment: datetime, windows: Iterable[str], weekdays: Optional[Iterable[str]] = None) -> bool:
+def time_in_windows(
+    moment: datetime, windows: Iterable[str], weekdays: Optional[Iterable[str]] = None
+) -> bool:
     """Return True if ``moment`` falls in any ``HH:MM-HH:MM`` window (wrap supported)."""
     if weekdays is not None:
         names = [str(day).lower()[:3] for day in weekdays]
@@ -150,15 +152,41 @@ def normalize_bool(value: Any) -> Optional[bool]:
         return value != 0
     if isinstance(value, str):
         text = value.strip().lower()
-        if text in {"on", "true", "yes", "1", "open", "detected", "active", "home", "running"}:
+        if text in {
+            "on",
+            "true",
+            "yes",
+            "1",
+            "open",
+            "detected",
+            "active",
+            "home",
+            "running",
+            "online",
+            "available",
+        }:
             return True
-        if text in {"off", "false", "no", "0", "closed", "clear", "inactive", "away", "idle"}:
+        if text in {
+            "off",
+            "false",
+            "no",
+            "0",
+            "closed",
+            "clear",
+            "inactive",
+            "away",
+            "idle",
+            "offline",
+            "unavailable",
+        }:
             return False
     return None
 
 
 def json_dumps(payload: Any) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True, default=str)
+    return json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True, default=str
+    )
 
 
 def coerce_float(value: Any) -> Optional[float]:

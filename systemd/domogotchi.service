@@ -1,0 +1,45 @@
+[Unit]
+Description=Domogotchi smart home virtual pet
+Documentation=https://github.com/domogotchi/domogotchi
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=domogotchi
+Group=domogotchi
+SupplementaryGroups=gpio spi
+UMask=0027
+WorkingDirectory=/opt/domogotchi
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/domogotchi/secrets.env
+ExecStart=/opt/domogotchi/venv/bin/domogotchi run --config /etc/domogotchi/config.yaml
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGTERM
+StateDirectory=domogotchi
+LogsDirectory=domogotchi
+RuntimeDirectory=domogotchi
+SyslogIdentifier=domogotchi
+
+# Hardening: the service account only gets the hardware groups it needs and
+# cannot write outside its state/log directories.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/domogotchi /var/log/domogotchi /run/domogotchi
+
+[Install]
+WantedBy=multi-user.target

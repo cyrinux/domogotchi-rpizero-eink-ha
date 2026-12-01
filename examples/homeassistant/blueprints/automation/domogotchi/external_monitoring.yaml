@@ -1,0 +1,102 @@
+blueprint:
+  name: Domogotchi – generic external monitoring alert
+  description: >-
+    Send a warning or critical notification from any binary sensor, such as
+    Prometheus/Alertmanager bridges, Kubernetes exporters or a custom template
+    sensor. Recovery acknowledges the notification.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/external_monitoring.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    problem_sensor:
+      name: Problem binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+    title:
+      name: Alert title
+      default: External alert
+      selector:
+        text:
+    message:
+      name: Alert message
+      default: An external system reported a problem.
+      selector:
+        text:
+          multiline: true
+    severity:
+      name: Severity
+      default: warning
+      selector:
+        select:
+          options:
+            - info
+            - warning
+            - critical
+    emotion:
+      name: Emotion
+      default: worried
+      selector:
+        select:
+          options:
+            - worried
+            - scared
+            - panicked
+            - confused
+            - angry
+            - sick
+    duration:
+      name: Notification duration (seconds)
+      default: 600
+      selector:
+        number:
+          min: 5
+          max: 86400
+          mode: box
+variables:
+  device_id: !input device_id
+  title: !input title
+  message: !input message
+  severity: !input severity
+  emotion: !input emotion
+  duration: !input duration
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: state
+    id: problem
+    entity_id: !input problem_sensor
+    to: "on"
+  - platform: state
+    id: clear
+    entity_id: !input problem_sensor
+    to: "off"
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: problem
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/notification/set"
+              qos: 1
+              payload: >-
+                {{ {'title': title, 'message': message, 'severity': severity, 'emotion': emotion, 'duration': duration} | tojson }}
+      - conditions:
+          - condition: trigger
+            id: clear
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/acknowledge/set"
+              qos: 1
+              payload: all
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: auto

@@ -31,3 +31,8 @@ secrets.yaml
 .DS_Store
 .vscode/
 .idea/
+.venv*/
+.uv-python/
+*.img
+*.img.xz
+domogotchi-raspios-lite.img*

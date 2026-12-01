@@ -1,0 +1,11 @@
+services:
+  domogotchi-simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile.simulator
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Optional: persist frames or a custom config on the host.
+    # volumes:
+    #   - ./simulator-frames:/app/simulator-frames
+    restart: unless-stopped

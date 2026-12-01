@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# First-boot provisioning script placed on the boot partition by
+# scripts/build-image.sh.  It configures WiFi, installs Domogotchi from the
+# bundled payload, writes MQTT configuration/secrets, then removes itself from
+# the kernel command line and reboots.
+#
+# The script is intentionally self-contained: it runs on a fresh Raspberry Pi
+# OS Lite image before Domogotchi exists.  Credentials are stored in a temporary
+# boot-partition env file and removed after provisioning.
+#
+# This file is a template used inside the generated image. It is not meant to be
+# executed on a development desktop.
+
+set -euo pipefail
+
+if [ -d /boot/firmware ]; then
+  BOOT_DIR=/boot/firmware
+else
+  BOOT_DIR=/boot
+fi
+LOG="${BOOT_DIR}/domogotchi-firstboot.log"
+PROV_ENV="${BOOT_DIR}/domogotchi-provision.env"
+PAYLOAD="${BOOT_DIR}/domogotchi-payload.tar.gz"
+PROV_CONFIG="${BOOT_DIR}/domogotchi-provision.yaml"
+PROV_SECRETS="${BOOT_DIR}/domogotchi-secrets.env"
+
+log() {
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$LOG"
+}
+
+fail() {
+  log "ERROR: $*"
+  log "Provisioning did not finish. The image will boot normally; fix the cause and reboot to retry."
+  exit 1
+}
+
+cleanup_boot_secrets() {
+  rm -f "$PROV_ENV" "$PROV_CONFIG" "$PROV_SECRETS" "$PAYLOAD" \
+    "${BOOT_DIR}/wpa_supplicant.conf" "${BOOT_DIR}/userconf.txt" 2>/dev/null || true
+}
+
+on_success() {
+  # Remove the kernel command line hook so provisioning does not run again.
+  if [ -f "${BOOT_DIR}/cmdline.txt" ]; then
+    sed -i 's/ systemd\.run=[^ ]*//g; s/ systemd\.run_success_action=[^ ]*//g' \
+      "${BOOT_DIR}/cmdline.txt" || true
+  fi
+  cleanup_boot_secrets
+  sync
+  log "Domogotchi provisioning complete; rebooting"
+  reboot
+}
+
+trap 'fail "unexpected error at line $LINENO"' ERR
+
+if [ ! -f "$PROV_ENV" ]; then
+  fail "provisioning environment file is missing"
+fi
+if [ ! -f "$PAYLOAD" ] || [ ! -f "$PROV_CONFIG" ]; then
+  fail "provisioning payload/config is missing"
+fi
+# shellcheck disable=SC1090
+. "$PROV_ENV"
+
+decode_b64() {
+  printf '%s' "$1" | base64 -d
+}
+
+WIFI_SSID="$(decode_b64 "${WIFI_SSID_B64:-}")"
+WIFI_PASSWORD="$(decode_b64 "${WIFI_PASSWORD_B64:-}")"
+WIFI_COUNTRY="${WIFI_COUNTRY:-00}"
+TARGET_HOSTNAME="${TARGET_HOSTNAME:-domogotchi}"
+log "First boot: hostname ${TARGET_HOSTNAME}"
+hostnamectl set-hostname "$TARGET_HOSTNAME" || true
+if [ -f /etc/hostname ]; then
+  printf '%s\n' "$TARGET_HOSTNAME" > /etc/hostname
+fi
+if [ -f /etc/hosts ]; then
+  sed -i "s/127\.0\.1\.1.*/127.0.1.1\t${TARGET_HOSTNAME}/" /etc/hosts || true
+fi
+
+if [ -n "$WIFI_SSID" ]; then
+  log "Setting Wi-Fi regulatory country ${WIFI_COUNTRY}"
+  iw reg set "$WIFI_COUNTRY" >/dev/null 2>&1 || true
+  log "Configuring Wi-Fi for SSID ${WIFI_SSID}"
+  install -d -m 0700 /etc/NetworkManager/system-connections
+  cat > /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection <<EOF
+[connection]
+id=domogotchi-wifi
+type=wifi
+autoconnect=true
+
+[wifi]
+mode=infrastructure
+ssid=${WIFI_SSID}
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk=${WIFI_PASSWORD}
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto
+EOF
+  chmod 600 /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection
+  systemctl enable NetworkManager >/dev/null 2>&1 || true
+  systemctl restart NetworkManager >/dev/null 2>&1 || true
+  for attempt in $(seq 1 20); do
+    if command -v nmcli >/dev/null 2>&1; then
+      nmcli connection reload >/dev/null 2>&1 || true
+      nmcli connection up domogotchi-wifi >/dev/null 2>&1 || true
+    fi
+    if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
+      log "Network is reachable"
+      break
+    fi
+    sleep 3
+  done
+else
+  log "No Wi-Fi credentials supplied; assuming Ethernet networking"
+fi
+
+# Wait for apt/network to become usable, with a bounded retry loop.
+for attempt in $(seq 1 20); do
+  if apt-get update -qq >/dev/null 2>&1; then
+    log "apt update succeeded"
+    break
+  fi
+  log "apt update attempt ${attempt} failed; retrying"
+  sleep 5
+  [ "$attempt" -eq 20 ] && fail "apt update failed; check Wi-Fi/Ethernet and DNS"
+done
+
+log "Extracting bundled Domogotchi payload"
+mkdir -p /opt/domogotchi-src
+tar -xzf "$PAYLOAD" -C /opt/domogotchi-src
+
+install -d -m 0755 /etc/domogotchi
+install -m 0640 -o root -g root "$PROV_CONFIG" /etc/domogotchi/config.yaml
+if [ -f "$PROV_SECRETS" ]; then
+  install -m 0640 -o root -g root "$PROV_SECRETS" /etc/domogotchi/secrets.env
+fi
+
+log "Installing Domogotchi (this may take several minutes on a Pi Zero)"
+if ! /opt/domogotchi-src/scripts/install.sh --no-start; then
+  fail "installer failed"
+fi
+install -d -m 0755 /etc/systemd/system/multi-user.target.wants
+ln -sf ../domogotchi.service /etc/systemd/system/multi-user.target.wants/domogotchi.service
+
+chown root:"$APP_USER" /etc/domogotchi/config.yaml /etc/domogotchi/secrets.env 2>/dev/null || true
+log "Verifying installation"
+if ! /opt/domogotchi/venv/bin/domogotchi validate-config --config /etc/domogotchi/config.yaml; then
+  fail "installed configuration did not validate"
+fi
+systemctl enable domogotchi >/dev/null 2>&1 || true
+rm -rf /opt/domogotchi-src
+on_success

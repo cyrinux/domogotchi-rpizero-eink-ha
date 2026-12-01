@@ -1,0 +1,119 @@
+blueprint:
+  name: Domogotchi – indoor temperature and humidity
+  description: >-
+    Sends sweating/sad/thirsty/uncomfortable moods when temperature or
+    humidity crosses configurable thresholds.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/temperature_humidity.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    temperature_sensor:
+      name: Indoor temperature sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    humidity_sensor:
+      name: Indoor humidity sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: humidity
+    hot_threshold:
+      name: Too hot above (°C)
+      default: 28
+      selector:
+        number:
+          min: 15
+          max: 45
+          unit_of_measurement: °C
+          mode: box
+    cold_threshold:
+      name: Too cold below (°C)
+      default: 17
+      selector:
+        number:
+          min: 0
+          max: 25
+          unit_of_measurement: °C
+          mode: box
+    humid_threshold:
+      name: Too humid above (%)
+      default: 65
+      selector:
+        number:
+          min: 30
+          max: 100
+          unit_of_measurement: "%"
+          mode: box
+    dry_threshold:
+      name: Too dry below (%)
+      default: 35
+      selector:
+        number:
+          min: 0
+          max: 60
+          unit_of_measurement: "%"
+          mode: box
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: numeric_state
+    id: hot
+    entity_id: !input temperature_sensor
+    above: !input hot_threshold
+  - platform: numeric_state
+    id: cold
+    entity_id: !input temperature_sensor
+    below: !input cold_threshold
+  - platform: numeric_state
+    id: humid
+    entity_id: !input humidity_sensor
+    above: !input humid_threshold
+  - platform: numeric_state
+    id: dry
+    entity_id: !input humidity_sensor
+    below: !input dry_threshold
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: hot
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"sweating","duration":600,"message":"It's getting hot in here..."}
+      - conditions:
+          - condition: trigger
+            id: cold
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"sad","duration":600,"message":"Could we warm this room up?"}
+      - conditions:
+          - condition: trigger
+            id: humid
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"uncomfortable","duration":600,"message":"This humidity is too much."}
+      - conditions:
+          - condition: trigger
+            id: dry
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              payload: >-
+                {"emotion":"thirsty","duration":600,"message":"A little humidity would be lovely."}

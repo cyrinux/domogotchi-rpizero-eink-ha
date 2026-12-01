@@ -1,0 +1,141 @@
+# Domogotchi structured home state — Home Assistant package
+#
+# Add this file to your Home Assistant `packages/` directory (or include it
+# from configuration.yaml) and replace the example entity IDs.  Only the
+# entities listed below are published; Domogotchi never asks for the entire
+# Home Assistant state database.
+#
+# The automation publishes a retained JSON snapshot to domogotchi/home/state,
+# which every Domogotchi device subscribes to in automatic mode.
+
+automation:
+  - id: domogotchi_publish_home_state
+    alias: "Domogotchi: publish structured home state"
+    description: >-
+      Aggregates a small, selected set of sensors into the structured payload
+      consumed by Domogotchi's declarative automatic-mode rules.
+    mode: single
+    max_exceeded: silent
+    trigger:
+      # Periodic heartbeat so missing data becomes visibly stale.
+      - platform: time_pattern
+        seconds: "/30"
+      # Immediate updates on meaningful state changes.
+      - platform: state
+        entity_id:
+          - sensor.living_room_temperature
+          - sensor.living_room_humidity
+          - sensor.living_room_co2
+          - sensor.living_room_pm25
+          - sensor.living_room_noise
+          - sensor.energy_power
+          - binary_sensor.water_leak
+          - binary_sensor.smoke
+          - binary_sensor.living_room_window
+          - vacuum.robot_vacuum
+          - sensor.dishwasher_state
+          - sensor.washing_machine_state
+          - sensor.plant_moisture
+          - person.home_owner
+          - weather.home
+    variables:
+      # Raw states are kept so unknown/unavailable stays unknown rather than
+      # being coerced to a healthy-looking zero.
+      temperature: "{{ states('sensor.living_room_temperature') }}"
+      humidity: "{{ states('sensor.living_room_humidity') }}"
+      co2: "{{ states('sensor.living_room_co2') }}"
+      pm25: "{{ states('sensor.living_room_pm25') }}"
+      noise: "{{ states('sensor.living_room_noise') }}"
+      power: "{{ states('sensor.energy_power') }}"
+      plant_moisture: "{{ states('sensor.plant_moisture') }}"
+      presence: "{{ 'home' if is_state('person.home_owner', 'home') else 'away' }}"
+      people_home: "{{ states('zone.home') | int(0) }}"
+      vacuum: "{{ states('vacuum.robot_vacuum') }}"
+      dishwasher: "{{ states('sensor.dishwasher_state') }}"
+      washing_machine: "{{ states('sensor.washing_machine_state') }}"
+      weather_condition: "{{ states('weather.home') }}"
+      weather_temperature: "{{ state_attr('weather.home', 'temperature') }}"
+    action:
+      - service: mqtt.publish
+        data:
+          topic: domogotchi/home/state
+          qos: 1
+          retain: true
+          payload: >-
+            {{
+              {
+                'timestamp': now().isoformat(),
+                'presence': presence,
+                'people_home': people_home,
+                'sensors': {
+                  'temperature': (
+                    {'value': temperature | float, 'unit': '°C', 'state': 'ok'}
+                    if temperature not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'humidity': (
+                    {'value': humidity | float, 'unit': '%', 'state': 'ok'}
+                    if humidity not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'co2': (
+                    {'value': co2 | float, 'unit': 'ppm', 'state': 'ok'}
+                    if co2 not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'pm25': (
+                    {'value': pm25 | float, 'state': 'ok'}
+                    if pm25 not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'noise': (
+                    {'value': noise | float, 'unit': 'dB', 'state': 'ok'}
+                    if noise not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'power': (
+                    {'value': power | float, 'unit': 'W', 'state': 'ok'}
+                    if power not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'plant_moisture': (
+                    {'value': plant_moisture | float, 'unit': '%', 'state': 'ok'}
+                    if plant_moisture not in ['unknown', 'unavailable', ''] else
+                    {'state': 'unavailable'}
+                  ),
+                  'water_leak': {
+                    'value': is_state('binary_sensor.water_leak', 'on')
+                  },
+                  'smoke': {
+                    'value': is_state('binary_sensor.smoke', 'on')
+                  },
+                  'window_open': {
+                    'value': is_state('binary_sensor.living_room_window', 'on')
+                  }
+                },
+                'activities': {
+                  'vacuum': vacuum
+                },
+                'tasks': {
+                  'dishwasher': dishwasher,
+                  'washing_machine': washing_machine
+                },
+                'security': {
+                  'water_leak': is_state('binary_sensor.water_leak', 'on'),
+                  'smoke': is_state('binary_sensor.smoke', 'on'),
+                  'window_open': is_state('binary_sensor.living_room_window', 'on')
+                },
+                'weather': {
+                  'condition': weather_condition,
+                  'temperature': weather_temperature
+                },
+                'devices': {
+                  'temperature': temperature not in ['unknown', 'unavailable'],
+                  'humidity': humidity not in ['unknown', 'unavailable'],
+                  'co2': co2 not in ['unknown', 'unavailable'],
+                  'water_leak': states('binary_sensor.water_leak') not in ['unknown', 'unavailable'],
+                  'smoke': states('binary_sensor.smoke') not in ['unknown', 'unavailable'],
+                  'vacuum': vacuum not in ['unknown', 'unavailable']
+                }
+              } | tojson
+            }}

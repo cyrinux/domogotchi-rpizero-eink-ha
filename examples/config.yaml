@@ -1,0 +1,367 @@
+# Domogotchi example configuration — automatic mode
+#
+# Copy this file to /etc/domogotchi/config.yaml and edit the placeholders.
+# Validate it with:  domogotchi validate-config --config /etc/domogotchi/config.yaml
+# Diagnose hardware/network with:  domogotchi doctor --config /etc/domogotchi/config.yaml
+#
+# Never commit real MQTT passwords. Prefer a protected password file or the
+# DOMOGOTCHI_MQTT_PASSWORD environment variable (see docs/configuration.md).
+
+version: 1
+
+device:
+  id: living-room             # lowercase letters, digits, '-' and '_'
+  name: Living Room Pet
+  language: en                # en or fr
+  timezone: Europe/Paris      # IANA zone; omit to use the Pi's local zone
+  character: cat              # ascii, cat, robot, ghost, hamster, or a custom id
+  default_mode: pet           # auto, pet, dashboard, notification, night, offline
+  persist_runtime: true       # remember character/mode/sleep/override across restarts
+  state_file: /var/lib/domogotchi/runtime.json
+
+display:
+  model: waveshare_2in13_v4   # v2, v3 or v4 (aliases accepted)
+  orientation: 180            # 0, 90, 180, 270 degrees counter-clockwise
+  min_refresh_interval: 15    # seconds between normal refreshes
+  critical_min_refresh_interval: 2
+  full_refresh_interval: 86400
+  partial_refresh_limit: 80
+  sleep_after: 600            # seconds of inactivity before display deep sleep; 0 disables
+  sleep_at_night: false
+  show_clock: true
+  show_weather: true
+
+mqtt:
+  enabled: true
+  host: 192.168.1.10          # DNS name, IPv4 or IPv6 address
+  port: 1883
+  username: domogotchi
+  # password: change-me       # avoid plaintext; use password_file or env instead
+  # password_file: /etc/domogotchi/mqtt-password   # chmod 640 root:domogotchi
+  client_id: domogotchi-living-room
+  prefix: domogotchi
+  discovery_prefix: homeassistant
+  discovery_enabled: true
+  home_state_topic: domogotchi/home/state
+  ha_status_topic: homeassistant/status
+  qos: 1
+  retain_state: true
+  retain_discovery: true
+  keepalive: 60
+  protocol: 3.1.1             # use 5 for MQTTv5 retain handling on Mosquitto
+  reconnect_min: 1
+  reconnect_max: 120
+  command_max_age: 300        # reject commands older than five minutes
+  stale_after: 180            # home state is stale after this many seconds
+  rediscovery_interval: 3600
+  tls:
+    enabled: false
+    # ca_cert: /etc/ssl/certs/ca-certificates.crt
+    # certfile: /etc/domogotchi/client.crt
+    # keyfile: /etc/domogotchi/client.key
+    insecure: false
+
+home:
+  mode: automatic             # direct (simplest) or automatic (rules below)
+  default_emotion: happy
+  bored_after: 1800
+  message_rotate_interval: 300
+  night:
+    enabled: true
+    start: "22:00"
+    end: "07:00"
+    mode: night
+    emotion: sleepy
+  quiet_hours:
+    enabled: true
+    start: "22:30"
+    end: "07:00"
+    suppress_noncritical_notifications: true
+    force_night_mode: true
+
+  # Declarative rules. No Python expressions are evaluated; only these
+  # conditions and actions are supported.  Rules are evaluated in automatic mode.
+  rules:
+    - id: co2_high
+      description: CO2 above 1200 ppm for two minutes
+      when:
+        sensor: co2
+        above: 1200
+      for: "2m"
+      hysteresis: 300
+      emotion: sick
+      priority: 600
+      notify:
+        title: Stuffy air
+        message: Could you open a window?
+        severity: warning
+        expires_after: 600
+
+    - id: co2_recovered
+      description: Fresh air again
+      when:
+        sensor: co2
+        below: 900
+      emotion: happy
+      priority: 15
+      message: I can breathe again!
+
+    - id: humidity_high
+      when:
+        sensor: humidity
+        above: 65
+      hysteresis: 5
+      emotion: uncomfortable
+      notify:
+        title: Humid home
+        message: Everything feels sticky.
+        severity: warning
+        expires_after: 600
+
+    - id: humidity_low
+      when:
+        sensor: humidity
+        below: 35
+      hysteresis: 5
+      emotion: thirsty
+      message: A little humidity would be lovely.
+
+    - id: temperature_high
+      when:
+        sensor: temperature
+        above: 28
+      hysteresis: 2
+      emotion: sweating
+      notify:
+        title: Warm room
+        message: It's getting hot in here...
+        severity: warning
+        expires_after: 600
+
+    - id: temperature_low
+      when:
+        sensor: temperature
+        below: 17
+      hysteresis: 2
+      emotion: sad
+      message: It's a little cold for my paws.
+
+    - id: noise_high
+      when:
+        sensor: noise
+        above: 70
+      for: "15s"
+      hysteresis: 10
+      emotion: angry
+      priority: 550
+      duration: 120
+
+    - id: window_open
+      when:
+        sensor: window_open
+        equals: true
+      emotion: worried
+      notify:
+        title: Window open
+        message: Is that window still open?
+        severity: info
+        expires_after: 300
+
+    - id: water_leak
+      when:
+        sensor: water_leak
+        equals: true
+      emotion: scared
+      critical: true
+      priority: 950
+      notify:
+        title: WATER LEAK
+        message: Something is leaking! Check the house.
+        severity: critical
+        expires_after: 1800
+
+    - id: smoke
+      when:
+        sensor: smoke
+        equals: true
+      emotion: panicked
+      critical: true
+      priority: 1000
+      notify:
+        title: SMOKE DETECTED
+        message: Emergency! Check the house immediately.
+        severity: critical
+        expires_after: 1800
+
+    - id: dishwasher_done
+      when:
+        sensor: dishwasher
+        equals: done
+      edge: true
+      duration: 300
+      cooldown: 1800
+      emotion: proud
+      notify:
+        title: Dishes ready
+        message: The dishes are ready!
+        severity: info
+        expires_after: 300
+
+    - id: washing_machine_done
+      when:
+        sensor: washing_machine
+        equals: done
+      edge: true
+      duration: 300
+      cooldown: 1800
+      emotion: proud
+      notify:
+        title: Laundry ready
+        message: I helped with the laundry!
+        severity: info
+        expires_after: 300
+
+    - id: vacuum_cleaning
+      when:
+        sensor: vacuum
+        equals: cleaning
+      emotion: busy
+      mode: dashboard
+
+    - id: away
+      when:
+        sensor: presence
+        equals: away
+      emotion: sleeping
+      priority: 110
+
+    - id: arrival
+      when:
+        sensor: presence
+        equals: home
+      edge: true
+      duration: 120
+      cooldown: 300
+      emotion: excited
+      notify:
+        title: Welcome home
+        message: Welcome home, human!
+        severity: info
+        expires_after: 120
+
+    - id: plant_thirsty
+      when:
+        sensor: plant_moisture
+        below: 25
+      hysteresis: 5
+      emotion: thirsty
+      message: Could you water the plants?
+
+emotions:
+  random_messages: true
+  # seed: 42                    # deterministic message choice for tests
+  messages:
+    happy:
+      - "A calm home is a happy home."
+    # Override any emotion's message list here; English/French are built in.
+
+health:
+  enabled: true
+  min_categories: 2
+  disabled: []
+  weights:
+    air_quality: 1.0
+    thermal: 1.0
+    humidity: 1.0
+    security: 1.5
+    energy: 0.5
+    tasks: 0.5
+    devices: 0.5
+  thresholds:
+    air_quality:
+      co2_good: 700
+      co2_bad: 1500
+      pm25_good: 10
+      pm25_bad: 35
+    thermal:
+      temp_min_good: 18
+      temp_max_good: 24
+      temp_min_bad: 10
+      temp_max_bad: 32
+
+notifications:
+  default_duration: 300
+  warning_duration: 600
+  critical_duration: 1800
+  max_stored: 10
+  max_lifetime: 86400
+  suppress_noncritical_during_quiet_hours: true
+  notify_entity: true
+
+scenes:
+  welcome_home:
+    emotion: excited
+    message: Welcome home, human!
+    mode: pet
+    duration: 120
+  cleaning:
+    emotion: busy
+    message: The robots are cleaning!
+    mode: dashboard
+    duration: 1800
+  alert:
+    emotion: panicked
+    message: Emergency! Check the house.
+    mode: notification
+    duration: 600
+  movie_night:
+    emotion: love
+    message: My pixel heart is full.
+    mode: night
+    duration: 7200
+
+# Optional GPIO buttons (BCM numbering, wired to ground). Uncomment to enable.
+# buttons:
+#   - pin: 5
+#     action: refresh
+#     edge: falling
+#     bounce_ms: 250
+#   - pin: 6
+#     action: acknowledge
+#     long_press_ms: 800
+#   - pin: 13
+#     action: next_character
+
+# Optional UPS/battery. provider: none, sysfs, ina219 or mock.
+battery:
+  provider: none
+  poll_interval: 60
+  # sysfs:
+  #   capacity_file: /sys/class/power_supply/ups/capacity
+  #   status_file: /sys/class/power_supply/ups/status
+  #   voltage_file: /sys/class/power_supply/ups/voltage_now
+  ina219:
+    bus: 1
+    address: 0x43
+    shunt_ohms: 0.1
+    max_voltage: 4.2
+    min_voltage: 3.0
+
+simulator:
+  host: 127.0.0.1
+  port: 8080
+  open_browser: false
+  save_frames: false
+  frames_dir: simulator-frames
+
+logging:
+  level: INFO
+  format: text               # text or json
+  file: /var/log/domogotchi/domogotchi.log
+  max_bytes: 1000000
+  backup_count: 3
+
+characters:
+  allow_png: true
+  # custom_dirs:
+  #   - /opt/domogotchi/characters

@@ -1,0 +1,69 @@
+blueprint:
+  name: Domogotchi – critical security alert
+  description: >-
+    Panicked critical notification for smoke, intruder or another critical
+    binary sensor. Clearing the sensor acknowledges the notification but does
+    not hide the pet's concern until the condition is actually clear.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/security_alerts.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    security_sensor:
+      name: Critical security binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+    alert_title:
+      name: Alert title
+      default: SECURITY ALERT
+      selector:
+        text:
+    alert_message:
+      name: Alert message
+      default: Emergency! Check the house immediately.
+      selector:
+        text:
+variables:
+  device_id: !input device_id
+  alert_title: !input alert_title
+  alert_message: !input alert_message
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: state
+    id: alert
+    entity_id: !input security_sensor
+    to: "on"
+  - platform: state
+    id: clear
+    entity_id: !input security_sensor
+    to: "off"
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: alert
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/notification/set"
+              qos: 1
+              payload: >-
+                {{ {'title': alert_title, 'message': alert_message, 'severity': 'critical', 'emotion': 'panicked', 'duration': 1800} | tojson }}
+      - conditions:
+          - condition: trigger
+            id: clear
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/acknowledge/set"
+              qos: 1
+              payload: all
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: auto

@@ -122,14 +122,7 @@ class NotificationManager:
     _items: list[Notification] = field(default_factory=list)
     _last_acknowledged: Optional[Notification] = None
 
-    def add(
-        self,
-        notification: Notification,
-        *,
-        now: datetime,
-        quiet_hours: bool = False,
-        suppress_noncritical_quiet_hours: bool = True,
-    ) -> Notification:
+    def add(self, notification: Notification, *, now: datetime) -> Notification:
         if notification.expired(now):
             raise ValueError("notification is already expired")
         duplicate = next((item for item in self._items if item.id == notification.id), None)
@@ -137,18 +130,18 @@ class NotificationManager:
             return duplicate
         self._items = [item for item in self._items if not item.expired(now)]
         self._items.append(notification)
-        self._items.sort(key=lambda item: (item.created_at or now), reverse=True)
+        self._items.sort(key=lambda item: item.created_at or now, reverse=True)
         overflow = self._items[: -self.max_stored] if self.max_stored > 0 else []
         if overflow:
             self._items = self._items[-self.max_stored :]
-        # Quiet hours only affect presentation; the notification is still stored.
-        _ = quiet_hours and suppress_noncritical_quiet_hours
         return notification
 
     def purge(self, now: datetime) -> None:
         self._items = [item for item in self._items if not item.expired(now)]
 
-    def current(self, now: datetime, *, include_acknowledged: bool = False) -> Optional[Notification]:
+    def current(
+        self, now: datetime, *, include_acknowledged: bool = False
+    ) -> Optional[Notification]:
         self.purge(now)
         candidates = [
             item
@@ -170,7 +163,9 @@ class NotificationManager:
         self.purge(now)
         return [item for item in self._items if not item.acknowledged]
 
-    def acknowledge(self, now: datetime, notification_id: Optional[str] = None) -> list[Notification]:
+    def acknowledge(
+        self, now: datetime, notification_id: Optional[str] = None
+    ) -> list[Notification]:
         self.purge(now)
         acknowledged: list[Notification] = []
         updated: list[Notification] = []
@@ -206,7 +201,13 @@ class NotificationManager:
 
     def latest(self, now: datetime) -> Optional[Notification]:
         self.purge(now)
-        return self._items[0] if self._items else None
+        if not self._items:
+            return None
+        # Most recently added/created notification, even if acknowledged.
+        return max(
+            enumerate(self._items),
+            key=lambda pair: ((pair[1].created_at or now), pair[0]),
+        )[1]
 
     @property
     def last_acknowledged(self) -> Optional[Notification]:

@@ -1,0 +1,55 @@
+blueprint:
+  name: Domogotchi – arrival and departure
+  description: >-
+    Excited when someone arrives home, sleeping when the last person leaves.
+    Critical alerts always override these manual emotions.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/arrival_departure.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    person_entity:
+      name: Person or presence entity
+      selector:
+        entity:
+          domain:
+            - person
+            - device_tracker
+            - binary_sensor
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: state
+    id: arrival
+    entity_id: !input person_entity
+    to: home
+  - platform: state
+    id: departure
+    entity_id: !input person_entity
+    to: not_home
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: arrival
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"excited","duration":120,"message":"Welcome home, human!"}
+      - conditions:
+          - condition: trigger
+            id: departure
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"sleeping","duration":3600,"message":"Nobody here but me."}

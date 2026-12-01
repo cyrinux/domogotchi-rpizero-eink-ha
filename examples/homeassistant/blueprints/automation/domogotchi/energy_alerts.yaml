@@ -1,0 +1,78 @@
+blueprint:
+  name: Domogotchi – energy consumption alert
+  description: Warning notification when power stays above a threshold, recovery when it falls.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/energy_alerts.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    power_sensor:
+      name: Power sensor (W)
+      selector:
+        entity:
+          domain: sensor
+    high_threshold:
+      name: High power threshold (W)
+      default: 3000
+      selector:
+        number:
+          min: 1
+          max: 30000
+          unit_of_measurement: W
+          mode: box
+    recovery_threshold:
+      name: Recovery threshold (W)
+      default: 500
+      selector:
+        number:
+          min: 0
+          max: 30000
+          unit_of_measurement: W
+          mode: box
+    high_for_minutes:
+      name: High duration (minutes)
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 120
+          mode: box
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: numeric_state
+    id: high
+    entity_id: !input power_sensor
+    above: !input high_threshold
+    for:
+      minutes: !input high_for_minutes
+  - platform: numeric_state
+    id: low
+    entity_id: !input power_sensor
+    below: !input recovery_threshold
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: high
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/notification/set"
+              qos: 1
+              payload: >-
+                {"title":"High energy use","message":"The house is drawing a lot of power.","severity":"warning","emotion":"worried","duration":600}
+      - conditions:
+          - condition: trigger
+            id: low
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"happy","duration":120,"message":"Energy is back to normal."}

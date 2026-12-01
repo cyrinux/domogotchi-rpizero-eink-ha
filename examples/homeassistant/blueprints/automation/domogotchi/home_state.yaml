@@ -1,0 +1,139 @@
+blueprint:
+  name: Domogotchi – automatic mode setup (home state publisher)
+  description: >-
+    Publishes a structured home state snapshot from selected Home Assistant
+    entities so Domogotchi can run its declarative automatic-mode rules. Only the
+    chosen entities are sent; the rest of your state database stays private.
+    Trigger it every 30 seconds and immediately when a selected sensor changes.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/home_state.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      description: Only used for documentation; the home-state topic is shared.
+      default: home
+    home_state_topic:
+      name: Home state MQTT topic
+      default: domogotchi/home/state
+      selector:
+        text:
+    temperature_sensor:
+      name: Indoor temperature sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    humidity_sensor:
+      name: Indoor humidity sensor
+      selector:
+        entity:
+          domain: sensor
+          device_class: humidity
+    co2_sensor:
+      name: CO2 sensor
+      selector:
+        entity:
+          domain: sensor
+    water_leak_sensor:
+      name: Water leak binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          device_class: moisture
+    smoke_sensor:
+      name: Smoke binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          device_class: smoke
+    presence_entity:
+      name: Presence/person entity
+      selector:
+        entity:
+          domain:
+            - person
+            - device_tracker
+            - binary_sensor
+    vacuum_entity:
+      name: Robot vacuum entity (optional use)
+      default: vacuum.none
+      selector:
+        entity:
+          domain: vacuum
+    dishwasher_entity:
+      name: Dishwasher state sensor (optional use)
+      default: sensor.none
+      selector:
+        entity:
+          domain: sensor
+variables:
+  device_id: !input device_id
+  temperature: "{{ states(temperature_sensor) }}"
+  humidity: "{{ states(humidity_sensor) }}"
+  co2: "{{ states(co2_sensor) }}"
+  presence: "{{ 'home' if is_state(presence_entity, 'home') else 'away' }}"
+mode: single
+max_exceeded: silent
+trigger:
+  - platform: time_pattern
+    seconds: "/30"
+  - platform: state
+    entity_id:
+      - !input temperature_sensor
+      - !input humidity_sensor
+      - !input co2_sensor
+      - !input water_leak_sensor
+      - !input smoke_sensor
+      - !input presence_entity
+      - !input vacuum_entity
+      - !input dishwasher_entity
+condition: []
+action:
+  - service: mqtt.publish
+    data:
+      topic: !input home_state_topic
+      qos: 1
+      retain: true
+      payload: >-
+        {{
+          {
+            'timestamp': now().isoformat(),
+            'presence': presence,
+            'sensors': {
+              'temperature': (
+                {'value': temperature | float, 'unit': '°C', 'state': 'ok'}
+                if temperature not in ['unknown', 'unavailable', ''] else
+                {'state': 'unavailable'}
+              ),
+              'humidity': (
+                {'value': humidity | float, 'unit': '%', 'state': 'ok'}
+                if humidity not in ['unknown', 'unavailable', ''] else
+                {'state': 'unavailable'}
+              ),
+              'co2': (
+                {'value': co2 | float, 'unit': 'ppm', 'state': 'ok'}
+                if co2 not in ['unknown', 'unavailable', ''] else
+                {'state': 'unavailable'}
+              ),
+              'water_leak': {'value': is_state(water_leak_sensor, 'on')},
+              'smoke': {'value': is_state(smoke_sensor, 'on')}
+            },
+            'activities': {
+              'vacuum': states(vacuum_entity)
+            },
+            'tasks': {
+              'dishwasher': states(dishwasher_entity)
+            },
+            'security': {
+              'water_leak': is_state(water_leak_sensor, 'on'),
+              'smoke': is_state(smoke_sensor, 'on')
+            },
+            'devices': {
+              'temperature': temperature not in ['unknown', 'unavailable'],
+              'humidity': humidity not in ['unknown', 'unavailable'],
+              'co2': co2 not in ['unknown', 'unavailable'],
+              'water_leak': states(water_leak_sensor) not in ['unknown', 'unavailable'],
+              'smoke': states(smoke_sensor) not in ['unknown', 'unavailable']
+            }
+          } | tojson
+        }}

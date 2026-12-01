@@ -28,4 +28,3 @@ def discover_character_ids(directories: Iterable[Path]) -> set[str]:
             if identifier:
                 found.add(identifier)
     return found
-

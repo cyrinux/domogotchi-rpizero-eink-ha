@@ -65,23 +65,35 @@ class EmotionSpec:
 
 EMOTION_SPECS: dict[Emotion, EmotionSpec] = {
     Emotion.HAPPY: EmotionSpec(Emotion.HAPPY, priority=10, severity=5),
-    Emotion.EXCITED: EmotionSpec(Emotion.EXCITED, priority=180, severity=20, default_duration=120, prop="sparkle"),
+    Emotion.EXCITED: EmotionSpec(
+        Emotion.EXCITED, priority=180, severity=20, default_duration=120, prop="sparkle"
+    ),
     Emotion.SLEEPY: EmotionSpec(Emotion.SLEEPY, priority=100, severity=10, prop="zzz"),
     Emotion.SLEEPING: EmotionSpec(Emotion.SLEEPING, priority=90, severity=5, prop="zzz"),
     Emotion.SAD: EmotionSpec(Emotion.SAD, priority=350, severity=40, prop="rain"),
     Emotion.SWEATING: EmotionSpec(Emotion.SWEATING, priority=300, severity=35, prop="sweat"),
     Emotion.SICK: EmotionSpec(Emotion.SICK, priority=600, severity=70, prop="bubbles"),
     Emotion.THIRSTY: EmotionSpec(Emotion.THIRSTY, priority=400, severity=45, prop="drop"),
-    Emotion.UNCOMFORTABLE: EmotionSpec(Emotion.UNCOMFORTABLE, priority=500, severity=55, prop="sweat"),
+    Emotion.UNCOMFORTABLE: EmotionSpec(
+        Emotion.UNCOMFORTABLE, priority=500, severity=55, prop="sweat"
+    ),
     Emotion.ANGRY: EmotionSpec(Emotion.ANGRY, priority=550, severity=65, prop="steam"),
-    Emotion.PROUD: EmotionSpec(Emotion.PROUD, priority=200, severity=25, default_duration=300, prop="sparkle"),
+    Emotion.PROUD: EmotionSpec(
+        Emotion.PROUD, priority=200, severity=25, default_duration=300, prop="sparkle"
+    ),
     Emotion.WORRIED: EmotionSpec(Emotion.WORRIED, priority=450, severity=50, prop="question"),
-    Emotion.SCARED: EmotionSpec(Emotion.SCARED, priority=950, severity=95, critical=True, prop="warning"),
-    Emotion.PANICKED: EmotionSpec(Emotion.PANICKED, priority=1000, severity=100, critical=True, prop="alarm"),
+    Emotion.SCARED: EmotionSpec(
+        Emotion.SCARED, priority=950, severity=95, critical=True, prop="warning"
+    ),
+    Emotion.PANICKED: EmotionSpec(
+        Emotion.PANICKED, priority=1000, severity=100, critical=True, prop="alarm"
+    ),
     Emotion.CONFUSED: EmotionSpec(Emotion.CONFUSED, priority=140, severity=30, prop="question"),
     Emotion.BUSY: EmotionSpec(Emotion.BUSY, priority=250, severity=30, prop="motion"),
     Emotion.THINKING: EmotionSpec(Emotion.THINKING, priority=120, severity=10, prop="dots"),
-    Emotion.LOVE: EmotionSpec(Emotion.LOVE, priority=160, severity=15, default_duration=180, prop="heart"),
+    Emotion.LOVE: EmotionSpec(
+        Emotion.LOVE, priority=160, severity=15, default_duration=180, prop="heart"
+    ),
     Emotion.BORED: EmotionSpec(Emotion.BORED, priority=80, severity=5, prop="dots"),
 }
 
@@ -152,6 +164,20 @@ class EmotionRequest:
 
     def expired(self, now: datetime) -> bool:
         return self.expires_at is not None and now >= self.expires_at
+
+    def resolve(self, message: str) -> ResolvedEmotion:
+        return ResolvedEmotion(
+            emotion=self.emotion,
+            message=message,
+            source=self.source,
+            priority=self.priority,
+            severity=self.severity,
+            critical=self.critical,
+            since=self.created_at,
+            expires_at=self.expires_at,
+            acknowledged=self.acknowledged,
+            props=self.props,
+        )
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,466 @@
+"""Command-line interface for Domogotchi."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import signal
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Optional, Sequence
+
+from domogotchi import __version__
+from domogotchi.app.application import Application
+from domogotchi.characters.base import CharacterPackError
+from domogotchi.characters.registry import CharacterRegistry
+from domogotchi.config.loader import load_config
+from domogotchi.config.model import Config, ConfigError
+from domogotchi.diagnostics import run_diagnostics
+from domogotchi.domain.emotion import ALL_EMOTIONS, Emotion, coerce_emotion
+from domogotchi.domain.notification import Notification, coerce_severity
+from domogotchi.hardware.base import DisplayError
+from domogotchi.hardware.models import resolve_display_model
+from domogotchi.hardware.waveshare import WaveshareDisplay
+from domogotchi.i18n import LocaleError, Translator
+from domogotchi.logging_utils import setup_logging
+from domogotchi.mqtt.payloads import build_discovery_payloads
+from domogotchi.mqtt.topics import Topics
+from domogotchi.render.canvas import Canvas
+from domogotchi.render.renderer import Renderer
+from domogotchi.render.sample import SAMPLE_TIME, demo_context, sample_notification
+from domogotchi.rules.model import VALID_DISPLAY_MODES
+from domogotchi.simulator.web import run_simulator
+
+LOG = logging.getLogger(__name__)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="domogotchi",
+        description="A virtual pet that reflects the health of your smart home.",
+    )
+    parser.add_argument("--version", action="version", version=f"domogotchi {__version__}")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", help="path to config.yaml")
+    common.add_argument("--log-level", help="override configured log level")
+
+    run = subparsers.add_parser("run", parents=[common], help="run the service")
+    run.add_argument("--simulator", action="store_true", help="use the simulator display backend")
+    run.add_argument("--no-mqtt", action="store_true", help="disable MQTT for local testing")
+    run.add_argument("--width", type=int, help="simulator width override")
+    run.add_argument("--height", type=int, help="simulator height override")
+
+    simulate = subparsers.add_parser(
+        "simulate", parents=[common], help="run the local desktop simulator"
+    )
+    simulate.add_argument("--host", help="preview bind address (default 127.0.0.1)")
+    simulate.add_argument("--port", type=int, help="preview port (default 8080)")
+    simulate.add_argument("--open", action="store_true", help="open the preview in a browser")
+    simulate.add_argument("--width", type=int, default=250, help="simulated screen width")
+    simulate.add_argument("--height", type=int, default=122, help="simulated screen height")
+    simulate.add_argument(
+        "--save-frames", action="store_true", help="save every rendered frame PNG"
+    )
+    simulate.add_argument("--frames-dir", help="directory for saved frames")
+    simulate.add_argument("--no-mqtt", action="store_true", help="fully offline simulator")
+
+    validate = subparsers.add_parser(
+        "validate-config", parents=[common], help="validate configuration"
+    )
+    validate.add_argument("--json", action="store_true", help="print a JSON summary")
+
+    doctor = subparsers.add_parser("doctor", parents=[common], help="run installation diagnostics")
+    doctor.add_argument("--json", action="store_true", help="print machine-readable results")
+    doctor.add_argument("--no-mqtt", action="store_true", help="skip the broker connectivity check")
+
+    render = subparsers.add_parser("render", parents=[common], help="render one frame to PNG")
+    render.add_argument(
+        "--emotion", default="happy", choices=[emotion.value for emotion in ALL_EMOTIONS]
+    )
+    render.add_argument("--mode", default="pet", choices=list(VALID_DISPLAY_MODES))
+    render.add_argument("--character", help="character pack id")
+    render.add_argument("--message", help="override the emotion message")
+    render.add_argument("--locale", choices=["en", "fr"], help="language override")
+    render.add_argument("--width", type=int, help="frame width")
+    render.add_argument("--height", type=int, help="frame height")
+    render.add_argument("--notification-title", help="render a notification-mode title")
+    render.add_argument("--severity", default="critical", choices=["info", "warning", "critical"])
+    render.add_argument("--output", default="domogotchi.png", help="output PNG path")
+
+    preview = subparsers.add_parser("preview", parents=[common], help="render a preview gallery")
+    preview.add_argument("--out", default="preview", help="output directory")
+    preview.add_argument("--character", default="all", help="character id or 'all'")
+    preview.add_argument("--mode", default="all", choices=["all", *VALID_DISPLAY_MODES])
+    preview.add_argument(
+        "--emotion", default="all", choices=["all", *[emotion.value for emotion in ALL_EMOTIONS]]
+    )
+    preview.add_argument("--locale", choices=["en", "fr"], help="language override")
+    preview.add_argument("--width", type=int, default=250)
+    preview.add_argument("--height", type=int, default=122)
+
+    characters = subparsers.add_parser("characters", parents=[common], help="list character packs")
+    characters.add_argument("--json", action="store_true", help="print JSON")
+
+    display_test = subparsers.add_parser(
+        "display-test", parents=[common], help="exercise the physical display"
+    )
+    display_test.add_argument(
+        "--pattern",
+        default="all",
+        choices=["all", "border", "stripes", "checker", "text", "white", "black"],
+    )
+    display_test.add_argument("--output-dir", help="save simulator/pattern PNGs here")
+
+    discovery = subparsers.add_parser(
+        "discovery", parents=[common], help="print Home Assistant discovery payloads"
+    )
+    discovery.add_argument("--json", action="store_true", help="print one JSON object")
+
+    subparsers.add_parser("version", help="print the version")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except LocaleError as exc:
+        print(f"error: language: {exc}", file=sys.stderr)
+        return 2
+    except CharacterPackError as exc:
+        print(f"error: character pack: {exc}", file=sys.stderr)
+        return 2
+    except DisplayError as exc:
+        print(f"error: display: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+def _dispatch(args) -> int:
+    if args.command == "version":
+        print(__version__)
+        return 0
+    config = load_config(getattr(args, "config", None))
+    if args.command == "validate-config":
+        setup_logging(config.logging, level_override=args.log_level)
+        data = config.safe_dict()
+        if args.json:
+            print(json.dumps(data, indent=2, default=str))
+        else:
+            print(f"Configuration is valid: {config.source_path or '(built-in defaults)'}")
+            print(f"  device:   {config.device.id} / {config.device.name}")
+            print(
+                f"  display:  {config.display.model} ({config.display.effective_width}x{config.display.effective_height})"
+            )
+            print(
+                f"  mqtt:     {config.mqtt.host}:{config.mqtt.port} topic prefix {config.mqtt.prefix}"
+            )
+            print(f"  mode:     {config.home.mode}")
+            print(f"  language: {config.device.language}; character: {config.device.character}")
+            print(f"  rules:    {len(config.home.rules)}")
+        return 0
+
+    if args.command == "doctor":
+        setup_logging(config.logging, level_override=args.log_level)
+        checks = run_diagnostics(config, check_mqtt=not args.no_mqtt)
+        if args.json:
+            print(json.dumps([check.__dict__ for check in checks], indent=2))
+        else:
+            for check in checks:
+                print(f"[{check.status:4}] {check.name:28} {check.detail}")
+        return 1 if any(check.failed for check in checks) else 0
+
+    if args.command == "characters":
+        registry = CharacterRegistry.from_config(config)
+        packs = registry.all()
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "id": pack.id,
+                            "name": pack.name,
+                            "description": pack.description,
+                            "author": pack.author,
+                            "version": pack.version,
+                        }
+                        for pack in packs
+                    ],
+                    indent=2,
+                )
+            )
+        else:
+            for pack in packs:
+                print(f"{pack.id:10} {pack.name:20} {pack.description}")
+        return 0
+
+    if args.command == "discovery":
+        topics = Topics.from_config(config)
+        registry = CharacterRegistry.from_config(config)
+        payloads = build_discovery_payloads(config, topics, registry.ids())
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {"topic": topic, "payload": json.loads(payload)}
+                        for topic, payload in payloads
+                    ],
+                    indent=2,
+                )
+            )
+        else:
+            for topic, payload in payloads:
+                print(topic)
+                print(payload)
+                print()
+        return 0
+
+    if args.command == "display-test":
+        setup_logging(config.logging, level_override=args.log_level)
+        return _display_test(config, args)
+
+    if args.command in ("render", "preview"):
+        setup_logging(config.logging, level_override=args.log_level)
+        return _render_command(config, args)
+
+    if args.command == "simulate":
+        config = _simulator_config(config, args)
+        setup_logging(config.logging, level_override=args.log_level)
+        app = Application(config)
+        run_simulator(
+            app,
+            host=args.host,
+            port=args.port,
+            open_browser=args.open,
+        )
+        return 0
+
+    if args.command == "run":
+        if args.simulator or args.width or args.height:
+            config = _simulator_config(config, args)
+        if args.no_mqtt:
+            config = replace(config, mqtt=replace(config.mqtt, enabled=False))
+        setup_logging(config.logging, level_override=args.log_level)
+        if config.source_path is None:
+            LOG.warning("no configuration file found; using built-in defaults")
+        app = Application(config)
+        stop = threading.Event()
+
+        def _signal_handler(signum, frame):
+            _ = signum, frame
+            LOG.info("shutdown signal received")
+            stop.set()
+
+        signal.signal(signal.SIGINT, _signal_handler)
+        signal.signal(signal.SIGTERM, _signal_handler)
+        LOG.info("starting Domogotchi %s (device %s)", __version__, config.device.id)
+        app.run(stop)
+        return 0
+
+    raise ValueError(f"unsupported command {args.command}")
+
+
+def _simulator_config(config: Config, args) -> Config:
+    config = replace(config, device=replace(config.device, persist_runtime=False))
+    display = replace(
+        config.display,
+        model="simulator",
+        width=getattr(args, "width", None) or config.display.effective_width,
+        height=getattr(args, "height", None) or config.display.effective_height,
+    )
+    config = replace(config, display=display)
+    if not config.device.persist_runtime:
+        config = replace(config, device=replace(config.device, persist_runtime=False))
+    if getattr(args, "no_mqtt", False):
+        config = replace(config, mqtt=replace(config.mqtt, enabled=False))
+    if getattr(args, "save_frames", False):
+        config = replace(
+            config,
+            simulator=replace(
+                config.simulator,
+                save_frames=True,
+                frames_dir=getattr(args, "frames_dir", None) or config.simulator.frames_dir,
+            ),
+        )
+    return config
+
+
+def _render_command(config: Config, args) -> int:
+    if args.command == "render":
+        display = replace(
+            config.display,
+            model="simulator",
+            width=args.width or config.display.effective_width,
+            height=args.height or config.display.effective_height,
+        )
+        config = replace(config, display=display)
+        if args.locale:
+            config = replace(config, device=replace(config.device, language=args.locale))
+        translator = Translator(config.device.language, message_overrides=config.emotions.messages)
+        registry = CharacterRegistry.from_config(config)
+        emotion = coerce_emotion(args.emotion) or Emotion.HAPPY
+        notification = None
+        if args.notification_title:
+            notification = Notification.create(
+                title=args.notification_title,
+                message=args.message or "A notification for the e-paper display.",
+                severity=coerce_severity(args.severity),
+                emotion=emotion,
+                created_at=SAMPLE_TIME,
+            )
+        context = demo_context(
+            config,
+            registry,
+            translator,
+            mode=args.mode,
+            emotion=emotion,
+            message=args.message,
+            character=args.character,
+            notification=notification,
+        )
+        if args.mode == "offline":
+            context = replace(
+                context, mqtt_connected=False, home_data_age=None, last_home_update=None
+            )
+        if args.mode == "notification" and notification is None:
+            notification = sample_notification(emotion)
+            context = replace(context, notification=notification)
+        image = Renderer(config).render(context)
+        output = Path(args.output)
+        if output.is_dir() or output.suffix.lower() != ".png":
+            output = output / f"{args.emotion}-{args.mode}.png"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        image.save(output)
+        print(str(output))
+        return 0
+
+    output_dir = Path(args.out)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    display = replace(config.display, model="simulator", width=args.width, height=args.height)
+    config = replace(config, display=display)
+    if args.locale:
+        config = replace(config, device=replace(config.device, language=args.locale))
+    translator = Translator(config.device.language, message_overrides=config.emotions.messages)
+    registry = CharacterRegistry.from_config(config)
+    characters = registry.ids() if args.character == "all" else [registry.get(args.character).id]
+    modes = list(VALID_DISPLAY_MODES) if args.mode == "all" else [args.mode]
+    emotions = list(ALL_EMOTIONS) if args.emotion == "all" else [coerce_emotion(args.emotion)]
+    renderer = Renderer(config)
+    notification = sample_notification()
+    montage_rows = []
+    for character in characters:
+        char_dir = output_dir / character
+        char_dir.mkdir(parents=True, exist_ok=True)
+        row = []
+        for mode in modes:
+            for emotion in emotions:
+                if emotion is None:
+                    continue
+                context = demo_context(
+                    config,
+                    registry,
+                    translator,
+                    mode=mode,
+                    emotion=Emotion.SLEEPING
+                    if mode == "night"
+                    else Emotion.CONFUSED
+                    if mode == "offline"
+                    else emotion,
+                    notification=notification if mode == "notification" else None,
+                    character=character,
+                )
+                if mode == "offline":
+                    context = replace(
+                        context, mqtt_connected=False, home_data_age=None, last_home_update=None
+                    )
+                image = renderer.render(context)
+                image.save(char_dir / f"{mode}-{emotion.value}.png")
+                if mode == "pet":
+                    row.append(image)
+        if row:
+            montage_rows.append((character, row))
+    if montage_rows:
+        from PIL import Image
+
+        width = max(len(row) for _, row in montage_rows) * config.display.effective_width
+        height = len(montage_rows) * config.display.effective_height
+        montage = Image.new("1", (width, height), 1)
+        for row_index, (_, row) in enumerate(montage_rows):
+            for column_index, image in enumerate(row):
+                montage.paste(
+                    image,
+                    (
+                        column_index * config.display.effective_width,
+                        row_index * config.display.effective_height,
+                    ),
+                )
+        montage.save(output_dir / "characters-montage.png")
+    print(str(output_dir))
+    return 0
+
+
+def _display_test(config: Config, args) -> int:
+    info = resolve_display_model(config.display.model)
+    patterns = (
+        ["border", "stripes", "checker", "text", "white", "black"]
+        if args.pattern == "all"
+        else [args.pattern]
+    )
+    if info.driver == "simulated":
+        output_dir = Path(args.output_dir or "display-test")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        for pattern in patterns:
+            canvas = Canvas(config.display.effective_width, config.display.effective_height)
+            if pattern == "text":
+                _draw_test_text(canvas, config)
+            else:
+                canvas.pattern(pattern)
+            canvas.save(output_dir / f"display-test-{pattern}.png")
+        print(f"simulator model selected; test frames written to {output_dir}")
+        return 0
+    display = WaveshareDisplay(config)
+    try:
+        display.initialize()
+        for pattern in patterns:
+            canvas = Canvas(config.display.effective_width, config.display.effective_height)
+            if pattern == "text":
+                _draw_test_text(canvas, config)
+            else:
+                canvas.pattern(pattern)
+            display.display(canvas.image, partial=False)
+            print(f"displayed pattern: {pattern}")
+            time.sleep(1.5)
+    finally:
+        display.close()
+    return 0
+
+
+def _draw_test_text(canvas: Canvas, config: Config) -> None:
+    from domogotchi.render.font import DEFAULT_FONT
+
+    lines = [
+        "DOMOGOTCHI",
+        "DISPLAY TEST",
+        config.display.model.replace("waveshare_", "").upper(),
+        f"{config.display.effective_width}x{config.display.effective_height}",
+    ]
+    scale = 2 if config.display.effective_width >= 200 else 1
+    line_height = DEFAULT_FONT.line_height(scale, 2)
+    y = max(2, (canvas.height - len(lines) * line_height) // 2)
+    for line in lines:
+        canvas.text(line, canvas.width // 2, y, scale=scale, anchor="center")
+        y += line_height

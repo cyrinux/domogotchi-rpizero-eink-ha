@@ -37,21 +37,21 @@ from domogotchi.config.model import (
     SysfsBatteryConfig,
     TlsConfig,
 )
-from domogotchi.domain.emotion import Emotion, coerce_emotion
+from domogotchi.domain.emotion import coerce_emotion
 from domogotchi.domain.scene import Scene
+from domogotchi.hardware.models import VALID_ORIENTATIONS, resolve_display_model
 from domogotchi.health.categories import (
     DEFAULT_HEALTH_THRESHOLDS,
     DEFAULT_HEALTH_WEIGHTS,
     HEALTH_CATEGORIES,
 )
-from domogotchi.hardware.models import VALID_ORIENTATIONS, resolve_display_model
-from domogotchi.i18n import LocaleError, available_languages
+from domogotchi.i18n import available_languages
 from domogotchi.rules.model import (
     VALID_DISPLAY_MODES,
     RuleConfigError,
     parse_rules,
 )
-from domogotchi.utils import parse_duration, parse_time_of_day
+from domogotchi.utils import parse_time_of_day
 
 LOG = logging.getLogger(__name__)
 
@@ -153,22 +153,16 @@ def load_config_from_dict(
 
     device = _parse_device(_section(normalized, "device", _DEVICE_KEYS, "device"), directory)
     display = _parse_display(_section(normalized, "display", _DISPLAY_KEYS, "display"))
-    mqtt = _parse_mqtt(
-        _section(normalized, "mqtt", _MQTT_KEYS, "mqtt"), directory
-    )
+    mqtt = _parse_mqtt(_section(normalized, "mqtt", _MQTT_KEYS, "mqtt"), directory)
     home = _parse_home(_section(normalized, "home", _HOME_KEYS, "home"))
-    emotions = _parse_emotions(
-        _section(normalized, "emotions", _EMOTIONS_KEYS, "emotions")
-    )
+    emotions = _parse_emotions(_section(normalized, "emotions", _EMOTIONS_KEYS, "emotions"))
     health = _parse_health(_section(normalized, "health", _HEALTH_KEYS, "health"))
     notifications = _parse_notifications(
         _section(normalized, "notifications", _NOTIFICATIONS_KEYS, "notifications")
     )
     buttons = _parse_buttons(normalized.get("buttons"))
     battery = _parse_battery(_section(normalized, "battery", _BATTERY_KEYS, "battery"))
-    simulator = _parse_simulator(
-        _section(normalized, "simulator", _SIMULATOR_KEYS, "simulator")
-    )
+    simulator = _parse_simulator(_section(normalized, "simulator", _SIMULATOR_KEYS, "simulator"))
     logging_config = _parse_logging(
         _section(normalized, "logging", _LOGGING_KEYS, "logging"), directory
     )
@@ -197,6 +191,21 @@ def load_config_from_dict(
             "device.default_mode",
             f"unsupported mode {device.default_mode!r}; choose from {', '.join(VALID_DISPLAY_MODES)}",
         )
+    for rule in home.rules:
+        if (
+            rule.notify
+            and rule.notify.expires_after is not None
+            and rule.notify.expires_after > notifications.max_lifetime
+        ):
+            raise ConfigError(
+                f"home.rules[{rule.id}].notify.expires_after",
+                f"must not exceed notifications.max_lifetime ({notifications.max_lifetime:g}s)",
+            )
+        if rule.duration is not None and rule.duration > notifications.max_lifetime:
+            raise ConfigError(
+                f"home.rules[{rule.id}].duration",
+                f"must not exceed notifications.max_lifetime ({notifications.max_lifetime:g}s)",
+            )
 
     return Config(
         device=device,
@@ -244,6 +253,8 @@ _DISPLAY_KEYS = {
     "partial_refresh_limit",
     "sleep_after",
     "sleep_at_night",
+    "show_clock",
+    "show_weather",
 }
 _MQTT_KEYS = {
     "enabled",
@@ -273,6 +284,7 @@ _MQTT_KEYS = {
 }
 _TLS_KEYS = {"enabled", "ca_cert", "certfile", "keyfile", "insecure"}
 _HOME_KEYS = {
+    "mode",
     "rules",
     "default_emotion",
     "bored_after",
@@ -413,6 +425,8 @@ def _parse_display(data: Mapping[str, Any]) -> DisplayConfig:
         partial_refresh_limit=partial_limit,
         sleep_after=_non_negative(data.get("sleep_after"), "display.sleep_after", 0.0),
         sleep_at_night=_boolean(data.get("sleep_at_night"), "display.sleep_at_night", False),
+        show_clock=_boolean(data.get("show_clock"), "display.show_clock", True),
+        show_weather=_boolean(data.get("show_weather"), "display.show_weather", False),
     )
 
 
@@ -436,11 +450,12 @@ def _parse_mqtt(data: Mapping[str, Any], base_dir: Path) -> MqttConfig:
     discovery_prefix = _topic_prefix(
         data.get("discovery_prefix"), "mqtt.discovery_prefix", "homeassistant"
     )
-    home_state_topic = _optional_topic(
-        data.get("home_state_topic"), "mqtt.home_state_topic", None
-    )
+    home_state_topic = _optional_topic(data.get("home_state_topic"), "mqtt.home_state_topic", None)
     ha_status_topic = _optional_topic(
-        data.get("ha_status_topic"), "mqtt.ha_status_topic", "homeassistant/status", allow_empty=True
+        data.get("ha_status_topic"),
+        "mqtt.ha_status_topic",
+        "homeassistant/status",
+        allow_empty=True,
     )
     protocol_text = _text(data.get("protocol"), "mqtt.protocol", default="3.1.1").lower()
     protocol_map = {
@@ -495,19 +510,13 @@ def _parse_mqtt(data: Mapping[str, Any], base_dir: Path) -> MqttConfig:
         ha_status_topic=ha_status_topic,
         qos=qos,
         retain_state=_boolean(data.get("retain_state"), "mqtt.retain_state", True),
-        retain_discovery=_boolean(
-            data.get("retain_discovery"), "mqtt.retain_discovery", True
-        ),
+        retain_discovery=_boolean(data.get("retain_discovery"), "mqtt.retain_discovery", True),
         keepalive=keepalive,
         protocol=protocol_map[protocol_text],
         reconnect_min=reconnect_min,
         reconnect_max=reconnect_max,
-        connect_timeout=_positive(
-            data.get("connect_timeout"), "mqtt.connect_timeout", 10.0
-        ),
-        command_max_age=_non_negative(
-            data.get("command_max_age"), "mqtt.command_max_age", 300.0
-        ),
+        connect_timeout=_positive(data.get("connect_timeout"), "mqtt.connect_timeout", 10.0),
+        command_max_age=_non_negative(data.get("command_max_age"), "mqtt.command_max_age", 300.0),
         stale_after=_non_negative(data.get("stale_after"), "mqtt.stale_after", 180.0),
         rediscovery_interval=_non_negative(
             data.get("rediscovery_interval"), "mqtt.rediscovery_interval", 3600.0
@@ -543,18 +552,18 @@ def _parse_home(data: Mapping[str, Any]) -> HomeConfig:
     default_emotion_value = data.get("default_emotion", "happy")
     default_emotion = coerce_emotion(default_emotion_value)
     if default_emotion is None:
-        raise ConfigError(
-            "home.default_emotion", f"unknown emotion {default_emotion_value!r}"
-        )
+        raise ConfigError("home.default_emotion", f"unknown emotion {default_emotion_value!r}")
     try:
         rules = parse_rules(data.get("rules", ()), "home.rules")
     except RuleConfigError as exc:
         raise ConfigError("home.rules", str(exc)) from exc
+    mode = _text(data.get("mode"), "home.mode", default="direct").lower()
+    if mode not in ("direct", "automatic"):
+        raise ConfigError("home.mode", "must be 'direct' or 'automatic'")
     night = _parse_night(_subscript(data, "night", _NIGHT_KEYS, "home.night"))
-    quiet = _parse_quiet_hours(
-        _subscript(data, "quiet_hours", _QUIET_KEYS, "home.quiet_hours")
-    )
+    quiet = _parse_quiet_hours(_subscript(data, "quiet_hours", _QUIET_KEYS, "home.quiet_hours"))
     return HomeConfig(
+        mode=mode,
         rules=rules,
         default_emotion=default_emotion,
         bored_after=_non_negative(data.get("bored_after"), "home.bored_after", 1800.0),
@@ -574,9 +583,7 @@ def _parse_night(data: Mapping[str, Any]) -> NightConfig:
         raise ConfigError("home.night.end", "night start and end must differ")
     mode = _text(data.get("mode"), "home.night.mode", default="night").lower()
     if mode not in ("night", "auto", "pet", "dashboard"):
-        raise ConfigError(
-            "home.night.mode", "must be one of night, auto, pet, dashboard"
-        )
+        raise ConfigError("home.night.mode", "must be one of night, auto, pet, dashboard")
     emotion_value = data.get("emotion", "sleepy")
     emotion = coerce_emotion(emotion_value)
     if emotion is None:
@@ -626,9 +633,7 @@ def _parse_emotions(data: Mapping[str, Any]) -> EmotionsConfig:
             )
         cleaned = tuple(str(value).strip() for value in values if str(value).strip())
         if not cleaned:
-            raise ConfigError(
-                f"emotions.messages.{emotion_key}", "contains no non-empty messages"
-            )
+            raise ConfigError(f"emotions.messages.{emotion_key}", "contains no non-empty messages")
         messages[emotion.value] = cleaned
     seed = _optional_integer(data.get("seed"), "emotions.seed")
     return EmotionsConfig(
@@ -708,9 +713,7 @@ def _parse_health(data: Mapping[str, Any]) -> HealthConfig:
 
 
 def _parse_notifications(data: Mapping[str, Any]) -> NotificationConfig:
-    max_lifetime = _non_negative(
-        data.get("max_lifetime"), "notifications.max_lifetime", 86400.0
-    )
+    max_lifetime = _non_negative(data.get("max_lifetime"), "notifications.max_lifetime", 86400.0)
     if max_lifetime < 1:
         raise ConfigError("notifications.max_lifetime", "must be at least 1 second")
     values = {
@@ -810,7 +813,9 @@ def _parse_battery(data: Mapping[str, Any]) -> BatteryConfig:
     sysfs_data = _subscript(data, "sysfs", _SYSFS_KEYS, "battery.sysfs")
     ina_data = _subscript(data, "ina219", _INA219_KEYS, "battery.ina219")
     sysfs = SysfsBatteryConfig(
-        capacity_file=_optional_text(sysfs_data.get("capacity_file"), "battery.sysfs.capacity_file"),
+        capacity_file=_optional_text(
+            sysfs_data.get("capacity_file"), "battery.sysfs.capacity_file"
+        ),
         status_file=_optional_text(sysfs_data.get("status_file"), "battery.sysfs.status_file"),
         voltage_file=_optional_text(sysfs_data.get("voltage_file"), "battery.sysfs.voltage_file"),
     )
@@ -825,9 +830,7 @@ def _parse_battery(data: Mapping[str, Any]) -> BatteryConfig:
     max_voltage = _number(ina_data.get("max_voltage"), "battery.ina219.max_voltage", 4.2)
     min_voltage = _number(ina_data.get("min_voltage"), "battery.ina219.min_voltage", 3.0)
     if max_voltage <= min_voltage:
-        raise ConfigError(
-            "battery.ina219.max_voltage", "must be greater than min_voltage"
-        )
+        raise ConfigError("battery.ina219.max_voltage", "must be greater than min_voltage")
     return BatteryConfig(
         provider=provider,
         poll_interval=_non_negative(data.get("poll_interval"), "battery.poll_interval", 60.0),
@@ -843,9 +846,12 @@ def _parse_battery(data: Mapping[str, Any]) -> BatteryConfig:
 
 
 def _parse_simulator(data: Mapping[str, Any]) -> SimulatorConfig:
+    port = _integer(data.get("port"), "simulator.port", 8080)
+    if not 1 <= port <= 65535:
+        raise ConfigError("simulator.port", "must be between 1 and 65535")
     return SimulatorConfig(
         host=_text(data.get("host"), "simulator.host", default="127.0.0.1"),
-        port=_integer(data.get("port"), "simulator.port", 8080),
+        port=port,
         open_browser=_boolean(data.get("open_browser"), "simulator.open_browser", False),
         save_frames=_boolean(data.get("save_frames"), "simulator.save_frames", False),
         frames_dir=_text(
@@ -891,9 +897,7 @@ def _parse_characters(data: Mapping[str, Any], base_dir: Path) -> CharactersConf
     for index, value in enumerate(raw_dirs):
         path = _resolve_path(str(value), base_dir, f"characters.custom_dirs[{index}]")
         if not path.is_dir():
-            raise ConfigError(
-                f"characters.custom_dirs[{index}]", f"directory not found: {path}"
-            )
+            raise ConfigError(f"characters.custom_dirs[{index}]", f"directory not found: {path}")
         custom_dirs.append(str(path))
     return CharactersConfig(
         custom_dirs=tuple(custom_dirs),
@@ -958,14 +962,15 @@ def _apply_environment(config: Config, env: Mapping[str, str], base_dir: Path) -
         mqtt = replace(mqtt, password=env["DOMOGOTCHI_MQTT_PASSWORD"])
     if env.get("DOMOGOTCHI_MQTT_PREFIX"):
         mqtt = replace(
-            mqtt, prefix=_topic_prefix(env["DOMOGOTCHI_MQTT_PREFIX"], "DOMOGOTCHI_MQTT_PREFIX", "domogotchi")
+            mqtt,
+            prefix=_topic_prefix(
+                env["DOMOGOTCHI_MQTT_PREFIX"], "DOMOGOTCHI_MQTT_PREFIX", "domogotchi"
+            ),
         )
     if env.get("DOMOGOTCHI_LOG_LEVEL"):
         level = env["DOMOGOTCHI_LOG_LEVEL"].strip().upper()
         if level not in LOG_LEVELS:
-            raise ConfigError(
-                "DOMOGOTCHI_LOG_LEVEL", f"must be one of {', '.join(LOG_LEVELS)}"
-            )
+            raise ConfigError("DOMOGOTCHI_LOG_LEVEL", f"must be one of {', '.join(LOG_LEVELS)}")
         logging_config = replace(logging_config, level=level)
     return replace(
         config,
@@ -994,7 +999,11 @@ def _resolve_secrets(config: Config, base_dir: Path) -> Config:
 
 
 def _validate_cross_fields(config: Config) -> None:
-    if config.display.is_simulator and config.display.width is None and config.display.height is None:
+    if (
+        config.display.is_simulator
+        and config.display.width is None
+        and config.display.height is None
+    ):
         # Simulator defaults to the standard 2.13in resolution.
         pass
     if config.home.quiet_hours.enabled and config.home.quiet_hours.force_night_mode:

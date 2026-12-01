@@ -1,0 +1,28 @@
+id: pixel-blob
+name: Pixel Blob
+description: A cheerful original blob example for custom PNG character packs.
+author: Domogotchi contributors
+version: 1.0
+format: png
+fallback: happy
+size: [80, 64]
+expressions:
+  happy: assets/happy.png
+  excited: assets/excited.png
+  sleepy: assets/sleepy.png
+  sleeping: assets/sleeping.png
+  sad: assets/sad.png
+  sweating: assets/sweating.png
+  sick: assets/sick.png
+  thirsty: assets/thirsty.png
+  uncomfortable: assets/uncomfortable.png
+  angry: assets/angry.png
+  proud: assets/proud.png
+  worried: assets/worried.png
+  scared: assets/scared.png
+  panicked: assets/panicked.png
+  confused: assets/confused.png
+  busy: assets/busy.png
+  thinking: assets/thinking.png
+  love: assets/love.png
+  bored: assets/bored.png

@@ -54,9 +54,7 @@ def _load_yaml(path: Path) -> dict[str, Any]:
             )
         for message in messages:
             if not isinstance(message, str) or not message.strip():
-                raise LocaleError(
-                    f"locale {path} emotion '{emotion.value}' has an empty message"
-                )
+                raise LocaleError(f"locale {path} emotion '{emotion.value}' has an empty message")
     return data
 
 
@@ -72,9 +70,11 @@ class Translator:
     ):
         self.directory = locales_dir or LOCALES_DIR
         self.language = language
-        self._data = _load_yaml(self.directory / f"{language}.yaml") if _exists(
-            self.directory / f"{language}.yaml"
-        ) else {}
+        self._data = (
+            _load_yaml(self.directory / f"{language}.yaml")
+            if _exists(self.directory / f"{language}.yaml")
+            else {}
+        )
         if not self._data:
             if language != DEFAULT_LANGUAGE:
                 raise LocaleError(f"unknown language '{language}'")

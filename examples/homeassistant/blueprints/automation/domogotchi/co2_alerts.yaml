@@ -1,0 +1,81 @@
+blueprint:
+  name: Domogotchi – CO₂ alert with hysteresis
+  description: >-
+    Sends a sick emotion when CO₂ stays above the high threshold for a chosen
+    duration, and a recovery emote when it drops below the low threshold.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/co2_alerts.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      description: Must match device.id in the Domogotchi configuration.
+      default: home
+    co2_sensor:
+      name: CO₂ sensor
+      selector:
+        entity:
+          domain: sensor
+    high_threshold:
+      name: High threshold
+      default: 1200
+      selector:
+        number:
+          min: 400
+          max: 5000
+          unit_of_measurement: ppm
+          mode: box
+    low_threshold:
+      name: Recovery threshold
+      default: 900
+      selector:
+        number:
+          min: 300
+          max: 5000
+          unit_of_measurement: ppm
+          mode: box
+    high_for_minutes:
+      name: High duration (minutes)
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 120
+          mode: box
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: numeric_state
+    id: high
+    entity_id: !input co2_sensor
+    above: !input high_threshold
+    for:
+      minutes: !input high_for_minutes
+  - platform: numeric_state
+    id: low
+    entity_id: !input co2_sensor
+    below: !input low_threshold
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: high
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"sick","duration":600,"message":"Could you open a window?"}
+      - conditions:
+          - condition: trigger
+            id: low
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: >-
+                {"emotion":"happy","duration":120,"message":"I can breathe again!"}

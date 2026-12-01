@@ -1,0 +1,17 @@
+# Optional container-based simulator (desktop development only).
+#
+# Build:  docker build -f Dockerfile.simulator -t domogotchi-sim .
+# Run:    docker run --rm -p 8080:8080 domogotchi-sim
+# Then open http://127.0.0.1:8080/
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+COPY pyproject.toml README.md LICENSE ./
+COPY src ./src
+RUN python -m pip install --no-cache-dir .
+
+EXPOSE 8080
+ENTRYPOINT ["domogotchi", "simulate", "--host", "0.0.0.0", "--port", "8080", "--no-mqtt"]

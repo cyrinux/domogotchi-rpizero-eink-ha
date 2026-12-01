@@ -1,0 +1,35 @@
+blueprint:
+  name: Domogotchi – dishwasher completed
+  description: Celebrates when the dishwasher finishes.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/dishwasher_done.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    dishwasher_state:
+      name: Dishwasher state entity
+      selector:
+        entity:
+          domain: sensor
+    done_state:
+      name: State value meaning finished
+      default: finished
+      selector:
+        text:
+variables:
+  device_id: !input device_id
+mode: single
+max_exceeded: silent
+trigger:
+  - platform: state
+    entity_id: !input dishwasher_state
+    to: !input done_state
+condition: []
+action:
+  - service: mqtt.publish
+    data:
+      topic: "domogotchi/{{ device_id }}/notification/set"
+      qos: 1
+      payload: >-
+        {"title":"Dishes ready","message":"The dishes are ready!","severity":"info","emotion":"proud","duration":300}

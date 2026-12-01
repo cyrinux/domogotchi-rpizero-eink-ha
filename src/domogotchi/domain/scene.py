@@ -54,7 +54,9 @@ class Scene:
             mode = normalize_key(mode)
             if mode not in VALID_MODES:
                 raise ValueError(f"unknown scene display mode {mode!r}")
-        duration = parse_duration(payload.get("duration")) if payload.get("duration") is not None else None
+        duration = (
+            parse_duration(payload.get("duration")) if payload.get("duration") is not None else None
+        )
         expires_at = None
         if duration is not None and now is not None:
             expires_at = now + _delta(duration)

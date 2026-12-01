@@ -1,0 +1,57 @@
+blueprint:
+  name: Domogotchi – water leak
+  description: >-
+    Shows a critical scared notification when a leak is detected. Clearing the
+    leak acknowledges the notification and returns the pet to automatic mode.
+  domain: automation
+  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/water_leak.yaml
+  input:
+    device_id:
+      name: Domogotchi device id
+      default: home
+    leak_sensor:
+      name: Water leak binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+          device_class: moisture
+variables:
+  device_id: !input device_id
+mode: restart
+max_exceeded: silent
+trigger:
+  - platform: state
+    id: detected
+    entity_id: !input leak_sensor
+    to: "on"
+  - platform: state
+    id: clear
+    entity_id: !input leak_sensor
+    to: "off"
+condition: []
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: detected
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/notification/set"
+              qos: 1
+              payload: >-
+                {"title":"WATER LEAK","message":"Something is leaking! Check the house.","severity":"critical","emotion":"scared","duration":1800}
+      - conditions:
+          - condition: trigger
+            id: clear
+        sequence:
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/acknowledge/set"
+              qos: 1
+              payload: all
+          - service: mqtt.publish
+            data:
+              topic: "domogotchi/{{ device_id }}/emotion/set"
+              qos: 1
+              payload: auto

@@ -133,9 +133,7 @@ def parse_rule(data: Any, path: str = "rule") -> RuleConfig:
     if not rule_id:
         raise RuleConfigError(f"{path}: rule requires a non-empty 'id'")
     if not all(char.isalnum() or char in "_-." for char in rule_id):
-        raise RuleConfigError(
-            f"{path}.id: use only letters, digits, dot, dash and underscore"
-        )
+        raise RuleConfigError(f"{path}.id: use only letters, digits, dot, dash and underscore")
 
     when_data = normalized.get("when") or normalized.get("condition")
     if when_data is None:
@@ -185,9 +183,7 @@ def parse_rule(data: Any, path: str = "rule") -> RuleConfig:
 
     on_missing = normalize_key(normalized.get("on_missing", "unknown"))
     if on_missing not in {"unknown", "true", "false", "ignore"}:
-        raise RuleConfigError(
-            f"{path}.on_missing: must be unknown, true, false or ignore"
-        )
+        raise RuleConfigError(f"{path}.on_missing: must be unknown, true, false or ignore")
 
     severity = None
     if normalized.get("severity") is not None:
@@ -259,7 +255,16 @@ def _parse_notify(data: Any, path: str) -> Optional[NotifyAction]:
     if not isinstance(data, Mapping):
         raise RuleConfigError(f"{path}: notify must be true, false, text or an object")
     normalized = {normalize_key(key): value for key, value in data.items()}
-    known = {"title", "message", "severity", "expires_after", "expire_after", "duration", "emotion", "prop"}
+    known = {
+        "title",
+        "message",
+        "severity",
+        "expires_after",
+        "expire_after",
+        "duration",
+        "emotion",
+        "prop",
+    }
     unknown = set(normalized) - known
     if unknown:
         raise RuleConfigError(f"{path}: unknown notify option(s): {', '.join(sorted(unknown))}")
@@ -268,10 +273,10 @@ def _parse_notify(data: Any, path: str) -> Optional[NotifyAction]:
     if normalized.get("emotion") is not None:
         emotion = coerce_emotion(normalized["emotion"])
         if emotion is None:
-            raise RuleConfigError(
-                f"{path}.emotion: unknown emotion {normalized['emotion']!r}"
-            )
-    expires = normalized.get("expires_after", normalized.get("expire_after", normalized.get("duration")))
+            raise RuleConfigError(f"{path}.emotion: unknown emotion {normalized['emotion']!r}")
+    expires = normalized.get(
+        "expires_after", normalized.get("expire_after", normalized.get("duration"))
+    )
     return NotifyAction(
         title=_optional_text(normalized.get("title")),
         message=_optional_text(normalized.get("message")),
@@ -329,9 +334,7 @@ def _weekdays(value: Any, path: str) -> Optional[tuple[str, ...]]:
     for index, day in enumerate(values):
         normalized = normalize_key(day)[:3]
         if normalized not in VALID_WEEKDAYS:
-            raise RuleConfigError(
-                f"{path}[{index}]: unknown weekday {day!r}; use mon..sun"
-            )
+            raise RuleConfigError(f"{path}[{index}]: unknown weekday {day!r}; use mon..sun")
         result.append(normalized)
     return tuple(result)
 
