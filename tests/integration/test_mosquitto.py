@@ -592,3 +592,27 @@ def test_authenticated_broker(tmp_path, clock):
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             process.kill()
+
+
+def test_last_will_and_testament(broker, tmp_path):
+    # A raw paho client with the same will configuration Domogotchi uses.
+    topic = "domogotchi/lwt-test/availability"
+    collector = Collector(broker)
+    collector.subscribe(topic)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"lwt-{time.time_ns()}")
+    client.will_set(topic, "offline", qos=1, retain=True)
+    client.connect("127.0.0.1", broker, keepalive=5)
+    client.loop_start()
+    client.publish(topic, "online", qos=1, retain=True).wait_for_publish(2)
+    assert _wait_until(lambda: collector.matching(topic), 8.0)
+    # Close the socket without sending DISCONNECT; the broker must publish the LWT.
+    sock = client.socket()
+    if sock is not None:
+        sock.close()
+    client.loop_stop()
+    assert _wait_until(
+        lambda: any(payload == "offline" for _, payload, _ in collector.matching(topic)),
+        8.0,
+    )
+    client.disconnect()
+    collector.stop()
