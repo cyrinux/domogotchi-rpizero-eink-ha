@@ -38,6 +38,11 @@ all Python/hardware dependencies are already present.
 
 A reboot is required once if SPI/I2C was just enabled.
 
+If you prefer not to install on the Pi interactively, build a pre-seeded SD
+card image on your workstation with
+[`scripts/build-image.sh`](sdcard-image.md); it asks for WiFi/MQTT details and
+produces a raw `.img` (or `.img.xz`) ready for `dd`.
+
 ## Configure and validate
 
 ```bash

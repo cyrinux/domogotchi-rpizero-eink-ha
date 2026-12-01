@@ -59,6 +59,7 @@ if [ "$(uname -m)" != "armv6l" ] && [ "$(uname -m)" != "armv7l" ] && [ "$(uname 
   warn "This installer targets Raspberry Pi OS; continuing on $(uname -m) for development."
 fi
 if [ -r /etc/os-release ]; then
+  # shellcheck source=/dev/null
   . /etc/os-release
   log "Operating system: ${PRETTY_NAME:-unknown}"
 fi

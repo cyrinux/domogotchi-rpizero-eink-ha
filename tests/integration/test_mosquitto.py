@@ -321,3 +321,58 @@ def test_two_devices_have_distinct_discovery_topics(broker, tmp_path, clock):
     app_a.stop()
     app_b.stop()
     collector.stop()
+
+
+def _start_broker(directory, port):
+    config = directory / "mosquitto.conf"
+    config.write_text(
+        "\n".join(
+            [
+                f"listener {port} 127.0.0.1",
+                "allow_anonymous true",
+                "persistence false",
+                f"log_dest file {directory / 'mosquitto.log'}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    process = subprocess.Popen(
+        [MOSQUITTO, "-c", str(config)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    _wait_port(port, 5.0)
+    return process
+
+
+def test_reconnects_after_broker_restart(tmp_path, clock):
+    if MOSQUITTO is None:
+        pytest.skip("mosquitto binary is not installed")
+    port = _free_port()
+    directory = tmp_path / "broker"
+    directory.mkdir()
+    process = _start_broker(directory, port)
+    config = _config(port, tmp_path, mode="direct", device_id="reconnect-pet")
+    topics = Topics.from_config(config)
+    app = _make_app(config, clock)
+    try:
+        assert app.mqtt_connected
+        process.terminate()
+        process.wait(timeout=5)
+        assert _pump_until(app, lambda: not app.mqtt_connected, 10.0)
+        assert app.display_mode == "offline"
+
+        process = _start_broker(directory, port)
+        assert _pump_until(app, lambda: app.mqtt_connected, 15.0)
+        assert _pump_until(app, lambda: app.display_mode == "pet", 10.0)
+        collector = Collector(port)
+        collector.subscribe(topics.state)
+        assert _pump_until(app, lambda: collector.matching(topics.state), 10.0)
+        collector.stop()
+    finally:
+        app.stop()
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()

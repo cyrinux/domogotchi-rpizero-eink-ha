@@ -73,6 +73,11 @@ Set `home.mode: automatic` and add the example package:
 examples/homeassistant/packages/domogotchi_home_state.yaml
 ```
 
+If you prefer a UI-driven setup, import the
+`home_state.yaml` blueprint and select your temperature, humidity, CO2,
+water-leak, smoke and presence entities; it publishes the same structured state
+on a 30-second heartbeat and on selected state changes.
+
 Include it from your configuration (or place it in a `packages/` directory
 already included by Home Assistant). It aggregates only the selected entities
 into a structured JSON state on `domogotchi/home/state`, with a 30-second
