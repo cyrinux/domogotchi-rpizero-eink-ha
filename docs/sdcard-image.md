@@ -49,6 +49,23 @@ WIFI_PASSWORD='wifi-secret' MQTT_PASSWORD='broker-secret' \
   --output domogotchi-living-room.img --xz
 ```
 
+Optional hardware flags:
+
+- `--rtc CHIP` adds `dtparam=i2c_arm=on` and `dtoverlay=i2c-rtc,CHIP` (for
+  example `mcp7941x`, `ds3231`, `pcf8523`) under `[all]` in `config.txt`. First
+  boot removes `fake-hwclock` and lets udev set the system clock from the RTC.
+- `--usb-gadget` turns the Pi Zero USB **data** port into an Ethernet gadget
+  (`dtoverlay=dwc2`, `modules-load=dwc2,g_ether` with stable random MACs). `usb0`
+  gets the static address from `--usb-address` (default `10.3.14.15/24`). On
+  the computer, give the new USB network interface `10.3.14.1/24` and run
+  `ssh pi@10.3.14.15`. This works even if Wi-Fi never connects, so you can read
+  `/boot/firmware/domogotchi-firstboot.log` and `journalctl`.
+
+Wi-Fi and `usb0` go in the boot partition's cloud-init `network-config`, which
+Raspberry Pi OS Trixie applies on first boot, before the Domogotchi first-boot
+script runs. That file holds the Wi-Fi password, so it is deleted once
+provisioning succeeds.
+
 Write it to an SD card:
 
 ```bash

@@ -36,7 +36,8 @@ fail() {
 
 cleanup_boot_secrets() {
   rm -f "$PROV_ENV" "$PROV_CONFIG" "$PROV_SECRETS" "$PAYLOAD" \
-    "${BOOT_DIR}/wpa_supplicant.conf" "${BOOT_DIR}/userconf.txt" 2>/dev/null || true
+    "${BOOT_DIR}/wpa_supplicant.conf" "${BOOT_DIR}/userconf.txt" \
+    "${BOOT_DIR}/network-config" 2>/dev/null || true
 }
 
 on_success() {
@@ -82,6 +83,27 @@ fi
 if [ -n "$WIFI_SSID" ]; then
   log "Setting Wi-Fi regulatory country ${WIFI_COUNTRY}"
   iw reg set "$WIFI_COUNTRY" >/dev/null 2>&1 || true
+  # Pi OS keeps Wi-Fi soft-blocked until a country is configured.
+  rfkill unblock wifi >/dev/null 2>&1 || true
+  if command -v raspi-config >/dev/null 2>&1; then
+    raspi-config nonint do_wifi_country "$WIFI_COUNTRY" >/dev/null 2>&1 || true
+  fi
+fi
+if [ -n "$WIFI_SSID" ] && grep -qs 'wlan0' /etc/netplan/*.yaml; then
+  log "Wi-Fi already configured by cloud-init network-config; not adding a duplicate profile"
+  WIFI_FROM_NETPLAN=1
+else
+  WIFI_FROM_NETPLAN=0
+fi
+if [ -n "$WIFI_SSID" ] && [ "$WIFI_FROM_NETPLAN" -eq 1 ]; then
+  for attempt in $(seq 1 20); do
+    if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
+      log "Network is reachable"
+      break
+    fi
+    sleep 3
+  done
+elif [ -n "$WIFI_SSID" ]; then
   log "Configuring Wi-Fi for SSID ${WIFI_SSID}"
   install -d -m 0700 /etc/NetworkManager/system-connections
   if command -v wpa_passphrase >/dev/null 2>&1; then
@@ -147,6 +169,22 @@ for attempt in $(seq 1 20); do
   sleep 5
   [ "$attempt" -eq 20 ] && fail "apt update failed; check Wi-Fi/Ethernet and DNS"
 done
+
+if [ -n "${RTC_CHIP:-}" ]; then
+  log "Configuring hardware clock for I2C RTC ${RTC_CHIP}"
+  if dpkg -s fake-hwclock >/dev/null 2>&1; then
+    apt-get purge -y -qq fake-hwclock >/dev/null 2>&1 || log "could not remove fake-hwclock"
+  fi
+  if ! command -v hwclock >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq util-linux-extra >/dev/null 2>&1 \
+      || log "could not install hwclock (util-linux-extra)"
+  fi
+  # Debian's udev helper skips setting the clock under systemd; the RTC is the
+  # only time source before Wi-Fi/NTP, so let it run.
+  if [ -f /lib/udev/hwclock-set ]; then
+    sed -i '/^if \[ -e \/run\/systemd\/system \] ; then$/,/^fi$/ s/^/#/' /lib/udev/hwclock-set || true
+  fi
+fi
 
 log "Extracting bundled Domogotchi payload"
 mkdir -p /opt/domogotchi-src

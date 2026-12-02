@@ -26,7 +26,14 @@ def test_build_image_help():
 
 
 def test_scripts_have_valid_bash_syntax():
-    for script in ("install.sh", "uninstall.sh", "build-image.sh", "image-firstboot.sh"):
+    for script in (
+        "install.sh",
+        "uninstall.sh",
+        "build-image.sh",
+        "image-firstboot.sh",
+        "enable-rtc-config.sh",
+        "enable-usb-gadget-boot.sh",
+    ):
         result = subprocess.run(
             ["bash", "-n", str(ROOT / "scripts" / script)],
             capture_output=True,
@@ -73,3 +80,130 @@ def test_provision_config_helper(tmp_path):
     assert config.mqtt.host == "broker.local"
     assert config.mqtt.port == 1884
     assert config.home.mode == "automatic"
+
+
+def _run(args, **kwargs):
+    return subprocess.run(args, capture_output=True, text=True, check=False, **kwargs)
+
+
+def test_build_image_help_lists_hardware_options():
+    result = _run(["bash", str(ROOT / "scripts" / "build-image.sh"), "--help"])
+    assert "--rtc" in result.stdout
+    assert "--usb-gadget" in result.stdout
+    assert "--usb-address" in result.stdout
+
+
+def test_build_image_rejects_invalid_rtc_chip():
+    result = _run(["bash", str(ROOT / "scripts" / "build-image.sh"), "--rtc", "bad;chip"])
+    assert result.returncode != 0
+    assert "--rtc" in result.stderr
+
+
+def test_build_image_rejects_invalid_usb_address():
+    result = _run(
+        ["bash", str(ROOT / "scripts" / "build-image.sh"), "--usb-gadget", "--usb-address", "nope"]
+    )
+    assert result.returncode != 0
+    assert "--usb-address" in result.stderr
+
+
+def test_enable_rtc_config_is_idempotent(tmp_path):
+    config = tmp_path / "config.txt"
+    config.write_text("[pi5]\ndtoverlay=nospi10\n", encoding="utf-8")
+    script = str(ROOT / "scripts" / "enable-rtc-config.sh")
+    assert _run([script, str(config), "mcp7941x"]).returncode == 0
+    assert _run([script, str(config), "mcp7941x"]).returncode == 0
+    text = config.read_text(encoding="utf-8")
+    assert text.count("dtoverlay=i2c-rtc,mcp7941x") == 1
+    assert text.count("dtparam=i2c_arm=on") == 1
+    # The overlay must not end up under the [pi5] filter.
+    assert text.index("[all]") < text.index("dtoverlay=i2c-rtc,mcp7941x")
+
+
+def test_enable_rtc_config_rejects_bad_chip(tmp_path):
+    config = tmp_path / "config.txt"
+    config.write_text("", encoding="utf-8")
+    result = _run([str(ROOT / "scripts" / "enable-rtc-config.sh"), str(config), "x,dr_mode=host"])
+    assert result.returncode != 0
+    assert config.read_text(encoding="utf-8") == ""
+
+
+def test_enable_usb_gadget_boot(tmp_path):
+    config = tmp_path / "config.txt"
+    fragment = tmp_path / "cmdline.fragment"
+    config.write_text("[cm5]\ndtoverlay=dwc2,dr_mode=host\n[all]\n", encoding="utf-8")
+    script = str(ROOT / "scripts" / "enable-usb-gadget-boot.sh")
+    assert _run([script, str(config), str(fragment)]).returncode == 0
+    assert _run([script, str(config), str(fragment)]).returncode == 0
+    lines = config.read_text(encoding="utf-8").splitlines()
+    assert lines.count("dtoverlay=dwc2") == 1
+    assert lines.index("dtoverlay=dwc2") > lines.index("[all]", 2)
+    words = fragment.read_text(encoding="utf-8").split()
+    assert words[0] == "modules-load=dwc2,g_ether"
+    macs = [w.split("=", 1)[1] for w in words[1:]]
+    assert len(macs) == 2 and macs[0] != macs[1]
+    for mac in macs:
+        octets = mac.split(":")
+        assert len(octets) == 6 and octets[0] == "02"
+
+
+def _render_netcfg(tmp_path, **env_overrides):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NETCFG_")}
+    env["NETCFG_OUTPUT"] = str(tmp_path / "network-config")
+    env.update(env_overrides)
+    return _run([sys.executable, str(ROOT / "scripts" / "render_network_config.py")], env=env)
+
+
+def test_render_network_config_wifi_and_usb(tmp_path):
+    import yaml
+
+    result = _render_netcfg(
+        tmp_path,
+        NETCFG_WIFI_SSID='my "home": (iot)',
+        NETCFG_WIFI_PASSWORD="p@ss: 'word'",
+        NETCFG_WIFI_COUNTRY="fr",
+        NETCFG_USB_ADDRESS="10.3.14.15/24",
+    )
+    assert result.returncode == 0, result.stderr
+    data = yaml.safe_load((tmp_path / "network-config").read_text(encoding="utf-8"))
+    net = data["network"]
+    assert net["version"] == 2
+    assert net["ethernets"]["usb0"]["addresses"] == ["10.3.14.15/24"]
+    wlan = net["wifis"]["wlan0"]
+    assert wlan["regulatory-domain"] == "FR"
+    assert wlan["access-points"]['my "home": (iot)']["password"] == "p@ss: 'word'"
+
+
+def test_render_network_config_usb_only(tmp_path):
+    import yaml
+
+    result = _render_netcfg(tmp_path, NETCFG_USB_ADDRESS="192.168.7.2/24")
+    assert result.returncode == 0, result.stderr
+    net = yaml.safe_load((tmp_path / "network-config").read_text(encoding="utf-8"))["network"]
+    assert "wifis" not in net
+    assert net["ethernets"]["usb0"]["addresses"] == ["192.168.7.2/24"]
+
+
+def test_render_network_config_validation(tmp_path):
+    assert _render_netcfg(tmp_path, NETCFG_USB_ADDRESS="10.3.14.15").returncode != 0
+    assert _render_netcfg(tmp_path, NETCFG_USB_ADDRESS="10.3.14.300/24").returncode != 0
+    assert _render_netcfg(tmp_path, NETCFG_WIFI_SSID="x").returncode != 0
+    assert (
+        _render_netcfg(
+            tmp_path, NETCFG_WIFI_SSID="x", NETCFG_WIFI_PASSWORD="y", NETCFG_WIFI_COUNTRY="FRA"
+        ).returncode
+        != 0
+    )
+    assert _render_netcfg(tmp_path).returncode != 0
+
+
+def test_enable_rtc_config_ignores_board_filtered_lines(tmp_path):
+    config = tmp_path / "config.txt"
+    config.write_text("[pi4]\ndtparam=i2c_arm=on\n[all]\n", encoding="utf-8")
+    assert (
+        _run([str(ROOT / "scripts" / "enable-rtc-config.sh"), str(config), "ds3231"]).returncode
+        == 0
+    )
+    lines = config.read_text(encoding="utf-8").splitlines()
+    assert lines.count("dtparam=i2c_arm=on") == 2
+    assert lines[-1] == "dtoverlay=i2c-rtc,ds3231"
