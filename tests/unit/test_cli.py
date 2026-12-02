@@ -92,6 +92,11 @@ def test_characters_discovery_and_display_test(tmp_path, capsys):
         assert (out_dir / f"display-test-{pattern}.png").is_file()
 
 
+def test_blank_display_simulator_is_noop(capsys):
+    assert main(["blank-display", "--config", str(ROOT / "examples/config.simulator.yaml")]) == 0
+    assert "nothing to blank" in capsys.readouterr().out
+
+
 def test_invalid_config_exits_nonzero(capsys):
     assert main(["validate-config", "--config", "/does/not/exist.yaml"]) == 2
     assert "not found" in capsys.readouterr().err

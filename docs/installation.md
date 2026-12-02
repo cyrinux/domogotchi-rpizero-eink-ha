@@ -97,6 +97,7 @@ domogotchi characters --config /etc/domogotchi/config.yaml
 domogotchi render --emotion happy --character cat --mode pet --output frame.png
 domogotchi preview --out preview --character all --mode pet --emotion all
 domogotchi display-test --config /etc/domogotchi/config.yaml [--pattern all]
+domogotchi blank-display --config /etc/domogotchi/config.yaml [--settle 1]
 domogotchi discovery --config /etc/domogotchi/config.yaml
 domogotchi version
 ```
@@ -108,6 +109,10 @@ time zone and MQTT TCP reachability. It never prints secrets.
 `display-test` uses the real driver and is intended for a physically connected
 panel. With `display.model: simulator` it writes test patterns to PNG files
 instead.
+
+`blank-display` drives the panel white and puts it in deep sleep; the systemd
+unit runs it as `ExecStartPre` so the screen is blank while the service starts.
+With `display.model: simulator` it is a no-op.
 
 ## Upgrade
 

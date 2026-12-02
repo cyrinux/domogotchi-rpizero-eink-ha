@@ -205,3 +205,32 @@ def test_closed_display_refuses_refresh(fake_driver):
     display.close()
     with pytest.raises(DisplayError):
         display.display(image(), partial=True)
+
+
+def test_blank_boot_frame_whites_then_sleeps(fake_driver, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(waveshare.time, "sleep", lambda seconds: sleeps.append(seconds))
+    epd_module = SimpleNamespace(EPD=lambda: fake_driver)
+    info = SimpleNamespace(key="waveshare_2in13_v3")
+    waveshare.blank_boot_frame(epd_module, info, spi_bus=0, spi_device=1, delay_s=1.5)
+    assert fake_driver.calls == [("spi", 0, 1), ("init",), ("clear", 0xFF), ("sleep",)]
+    assert sleeps == [1.5]
+
+
+def test_blank_boot_frame_v2_uses_full_then_partial_lut(fake_driver):
+    epd_module = SimpleNamespace(EPD=lambda: fake_driver)
+    waveshare.blank_boot_frame(epd_module, SimpleNamespace(key="waveshare_2in13_v2"))
+    assert [call[0] for call in fake_driver.calls] == ["spi", "init", "clear", "init", "sleep"]
+    assert fake_driver.calls[1] == ("init", 0)
+    assert fake_driver.calls[3] == ("init", 1)
+
+
+def test_blank_boot_frame_wraps_driver_errors(fake_driver):
+    class Exploding(FakeDriver):
+        def init(self, *args):
+            raise OSError("spi busy")
+
+    with pytest.raises(DisplayError):
+        waveshare.blank_boot_frame(
+            SimpleNamespace(EPD=lambda: Exploding()), SimpleNamespace(key="waveshare_2in13_v4")
+        )

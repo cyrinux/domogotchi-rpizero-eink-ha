@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import logging
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from PIL import Image
 
@@ -25,6 +25,44 @@ _DRIVER_MODULES = {
     "waveshare_2in13_v3": "domogotchi.hardware.waveshare_epd.epd2in13_V3",
     "waveshare_2in13_v4": "domogotchi.hardware.waveshare_epd.epd2in13_V4",
 }
+
+# Panel RAM value for white, matching the official drivers' Clear() call.  On
+# mode-1 images (0 = black, 255 = white) the panel expects the buffer inverted,
+# so a raw 0xFF RAM value keeps stale pixels from showing during boot.
+_WHITE_RAM = 0xFF
+
+
+def blank_boot_frame(
+    epd_module: Any,
+    display_info: Any,
+    *,
+    spi_bus: int = 0,
+    spi_device: int = 0,
+    delay_s: float = 0.0,
+) -> None:
+    """Initialize the panel, drive it white and leave it in deep sleep.
+
+    Used before the application starts (``domogotchi blank-display``) so the
+    power-on image left in panel RAM is cleared instead of staying on screen.
+    ``delay_s`` waits before sleeping so the e-paper has time to complete the
+    refresh.  Errors are raised as :class:`DisplayError`.
+    """
+    epdconfig = importlib.import_module("domogotchi.hardware.waveshare_epd.epdconfig")
+    epdconfig.configure_spi(spi_bus, spi_device)
+    driver = epd_module.EPD()
+    try:
+        if display_info.key == "waveshare_2in13_v2":
+            driver.init(driver.FULL_UPDATE)
+            driver.Clear(_WHITE_RAM)
+            driver.init(driver.PART_UPDATE)
+        else:
+            driver.init()
+            driver.Clear(_WHITE_RAM)
+        if delay_s > 0:
+            time.sleep(delay_s)
+        driver.sleep()
+    except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        raise DisplayError(f"cannot blank Waveshare display: {exc}") from exc
 
 
 class WaveshareDisplay(DisplayBackend):

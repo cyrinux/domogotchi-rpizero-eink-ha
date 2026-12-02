@@ -70,6 +70,25 @@ If the panel stays blank after boot, treat it as a wiring/driver problem, not a
 Home Assistant one: check `domogotchi display-test`, SPI and the ribbon cable
 (see `troubleshooting.md`).
 
+### Blanking the panel at boot
+
+The panel keeps the last image in its RAM through power cycles, so without help
+you would see yesterday's frame until the first tick. The shipped systemd unit
+therefore runs `domogotchi blank-display --settle 1` as `ExecStartPre`: it
+initializes the driver, drives the panel white (`Clear(0xFF)`), waits one second
+for the e-paper refresh to finish, then puts the panel in deep sleep. The app's
+first frame then wakes it with a full refresh, so the screen goes
+**blank → first frame** instead of showing stale content.
+
+Run it manually before starting the service, or from a timer:
+
+```bash
+/opt/domogotchi/venv/bin/domogotchi blank-display --config /etc/domogotchi/config.yaml
+```
+
+`--settle` defaults to `0`; the unit passes `1` so the visible flash is
+complete before sleep. On the simulator model the command is a no-op.
+
 ## Fonts
 
 The renderer ships an original hand-authored 5 × 7 monochrome bitmap font

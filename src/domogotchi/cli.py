@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import logging
 import signal
@@ -24,7 +25,7 @@ from domogotchi.domain.emotion import ALL_EMOTIONS, Emotion, coerce_emotion
 from domogotchi.domain.notification import Notification, coerce_severity
 from domogotchi.hardware.base import DisplayError
 from domogotchi.hardware.models import resolve_display_model
-from domogotchi.hardware.waveshare import WaveshareDisplay
+from domogotchi.hardware.waveshare import _DRIVER_MODULES, WaveshareDisplay, blank_boot_frame
 from domogotchi.i18n import LocaleError, Translator
 from domogotchi.logging_utils import setup_logging
 from domogotchi.mqtt.payloads import build_discovery_payloads
@@ -116,6 +117,18 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["all", "border", "stripes", "checker", "text", "white", "black"],
     )
     display_test.add_argument("--output-dir", help="save simulator/pattern PNGs here")
+
+    blank = subparsers.add_parser(
+        "blank-display",
+        parents=[common],
+        help="drive the e-paper white and put it to sleep (used at service start)",
+    )
+    blank.add_argument(
+        "--settle",
+        type=float,
+        default=0.0,
+        help="seconds to wait after clearing before deep sleep",
+    )
 
     discovery = subparsers.add_parser(
         "discovery", parents=[common], help="print Home Assistant discovery payloads"
@@ -232,6 +245,10 @@ def _dispatch(args) -> int:
     if args.command == "display-test":
         setup_logging(config.logging, level_override=args.log_level)
         return _display_test(config, args)
+
+    if args.command == "blank-display":
+        setup_logging(config.logging, level_override=args.log_level)
+        return _blank_display(config, args)
 
     if args.command in ("render", "preview"):
         setup_logging(config.logging, level_override=args.log_level)
@@ -446,6 +463,23 @@ def _display_test(config: Config, args) -> int:
             time.sleep(1.5)
     finally:
         display.close()
+    return 0
+
+
+def _blank_display(config: Config, args) -> int:
+    info = resolve_display_model(config.display.model)
+    if info.driver == "simulated":
+        print("simulator model selected; nothing to blank")
+        return 0
+    epd_module = importlib.import_module(_DRIVER_MODULES[info.key])
+    blank_boot_frame(
+        epd_module,
+        info,
+        spi_bus=config.display.spi_bus,
+        spi_device=config.display.spi_device,
+        delay_s=max(0.0, float(args.settle)),
+    )
+    print(f"display {info.label} set to white and sleeping")
     return 0
 
 
