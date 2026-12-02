@@ -57,9 +57,9 @@ all = [
 domogotchi = "domogotchi.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/domogotchi/domogotchi"
-Documentation = "https://github.com/domogotchi/domogotchi/tree/main/docs"
-Issues = "https://github.com/domogotchi/domogotchi/issues"
+Homepage = "https://github.com/cyrinux/domogotchi-rpizero-eink-ha"
+Documentation = "https://github.com/cyrinux/domogotchi-rpizero-eink-ha/tree/main/docs"
+Issues = "https://github.com/cyrinux/domogotchi-rpizero-eink-ha/issues"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

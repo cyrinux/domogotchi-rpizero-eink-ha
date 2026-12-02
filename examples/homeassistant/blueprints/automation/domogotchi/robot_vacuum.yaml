@@ -2,7 +2,7 @@ blueprint:
   name: Domogotchi – robot vacuum activity
   description: Busy while the robot vacuum is cleaning, happy when it docks.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/robot_vacuum.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/robot_vacuum.yaml
   input:
     device_id:
       name: Domogotchi device id

@@ -6,7 +6,7 @@ blueprint:
     chosen entities are sent; the rest of your state database stays private.
     Trigger it every 30 seconds and immediately when a selected sensor changes.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/home_state.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/home_state.yaml
   input:
     device_id:
       name: Domogotchi device id

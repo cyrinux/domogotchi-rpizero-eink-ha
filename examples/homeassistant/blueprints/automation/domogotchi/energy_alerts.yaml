@@ -2,7 +2,7 @@ blueprint:
   name: Domogotchi – energy consumption alert
   description: Warning notification when power stays above a threshold, recovery when it falls.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/energy_alerts.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/energy_alerts.yaml
   input:
     device_id:
       name: Domogotchi device id

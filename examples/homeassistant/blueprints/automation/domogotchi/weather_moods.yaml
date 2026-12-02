@@ -2,7 +2,7 @@ blueprint:
   name: Domogotchi – weather-based moods
   description: Optional moods based on the weather condition and temperature.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/weather_moods.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/weather_moods.yaml
   input:
     device_id:
       name: Domogotchi device id

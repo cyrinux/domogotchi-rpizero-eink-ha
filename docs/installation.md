@@ -11,7 +11,7 @@ Prerequisites:
 - Optional buttons, UPS/battery HAT.
 
 ```bash
-git clone https://github.com/domogotchi/domogotchi.git
+git clone https://github.com/cyrinux/domogotchi-rpizero-eink-ha.git
 cd domogotchi
 sudo ./scripts/install.sh
 ```

@@ -4,7 +4,7 @@ blueprint:
     Sends a sick emotion when CO₂ stays above the high threshold for a chosen
     duration, and a recovery emote when it drops below the low threshold.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/co2_alerts.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/co2_alerts.yaml
   input:
     device_id:
       name: Domogotchi device id

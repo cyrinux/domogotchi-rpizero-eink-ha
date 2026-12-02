@@ -1,6 +1,6 @@
 [Unit]
 Description=Domogotchi smart home virtual pet
-Documentation=https://github.com/domogotchi/domogotchi
+Documentation=https://github.com/cyrinux/domogotchi-rpizero-eink-ha
 After=network-online.target
 Wants=network-online.target
 

@@ -4,7 +4,7 @@ blueprint:
     Excited when someone arrives home, sleeping when the last person leaves.
     Critical alerts always override these manual emotions.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/arrival_departure.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/arrival_departure.yaml
   input:
     device_id:
       name: Domogotchi device id

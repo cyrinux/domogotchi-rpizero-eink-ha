@@ -27,6 +27,11 @@ MQTT reachability. It never prints secrets.
 - Check the ribbon cable orientation and the HAT seating.
 - If you see a blank but powered panel, try a full refresh by restarting the
   service or pressing the Refresh button.
+- At boot the app draws a frame immediately, even with no MQTT broker or Home
+  Assistant data: header with device name + clock, an **OFFLINE** screen with
+  `DISCONNECTED`/`WAITING` and `LAST SEEN --`, plus Wi-Fi bars and battery in
+  the footer. Seeing that confirms the panel works; a still-blank panel is a
+  hardware/driver issue, not a Home Assistant one.
 - If the image is upside down, set `display.orientation` (usually 180 for the
   Pwnagotchi mounting).
 - Some panels need a longer busy wait; the official driver is used and the app

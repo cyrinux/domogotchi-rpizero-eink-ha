@@ -7,7 +7,7 @@ easy to reason about.
 ## Development setup
 
 ```bash
-git clone https://github.com/domogotchi/domogotchi.git
+git clone https://github.com/cyrinux/domogotchi-rpizero-eink-ha.git
 cd domogotchi
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip

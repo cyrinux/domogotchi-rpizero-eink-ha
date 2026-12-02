@@ -5,7 +5,7 @@ blueprint:
     binary sensor. Clearing the sensor acknowledges the notification but does
     not hide the pet's concern until the condition is actually clear.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/security_alerts.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/security_alerts.yaml
   input:
     device_id:
       name: Domogotchi device id

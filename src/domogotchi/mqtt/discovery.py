@@ -24,7 +24,7 @@ def build_discovery_entries(
         "manufacturer": "Domogotchi",
         "model": resolve_display_model(config.display.model).label,
         "sw_version": __version__,
-        "configuration_url": "https://github.com/domogotchi/domogotchi",
+        "configuration_url": "https://github.com/cyrinux/domogotchi-rpizero-eink-ha",
     }
     availability = [
         {

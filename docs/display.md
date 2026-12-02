@@ -51,6 +51,25 @@ actual frame dimensions.
   that content may be shown instead while the connection issue persists; critical
   alerts always win.
 
+## First frame at boot (works without MQTT)
+
+The very first tick after start always paints a complete frame — no Home
+Assistant data, MQTT broker or automation is required. That frame tells you the
+device is alive:
+
+- **Header**: device name (uppercased from `device.name`) on the left and the
+  `HH:MM` clock (from `display.show_clock`, default `true`) on the right.
+- **Body**: without fresh data the display mode is `offline`, so you see the
+  **OFFLINE** title, the creature, a status line (`DISCONNECTED` when MQTT is
+  down, `WAITING` when connected but no fresh home state yet) and
+  `LAST SEEN --`.
+- **Footer**: battery percentage when a battery provider is configured plus the
+  Wi-Fi signal bars when `/proc/net/wireless` reports an RSSI.
+
+If the panel stays blank after boot, treat it as a wiring/driver problem, not a
+Home Assistant one: check `domogotchi display-test`, SPI and the ribbon cable
+(see `troubleshooting.md`).
+
 ## Fonts
 
 The renderer ships an original hand-authored 5 × 7 monochrome bitmap font

@@ -5,7 +5,7 @@ blueprint:
     display and the sleep switch in the morning. Critical alerts still override
     sleep mode.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/night_mode.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/night_mode.yaml
   input:
     device_id:
       name: Domogotchi device id

@@ -2,7 +2,7 @@ blueprint:
   name: Domogotchi – washing machine completed
   description: Celebrates when the washing machine finishes.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/washing_machine_done.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/washing_machine_done.yaml
   input:
     device_id:
       name: Domogotchi device id

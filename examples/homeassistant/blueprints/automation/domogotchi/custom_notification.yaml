@@ -4,7 +4,7 @@ blueprint:
     Send a custom title, message, severity and emotion to Domogotchi from any
     automation event. Useful for scripts, AI Task output or external systems.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/custom_notification.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/custom_notification.yaml
   input:
     device_id:
       name: Domogotchi device id

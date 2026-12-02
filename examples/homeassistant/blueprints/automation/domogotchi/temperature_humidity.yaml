@@ -4,7 +4,7 @@ blueprint:
     Sends sweating/sad/thirsty/uncomfortable moods when temperature or
     humidity crosses configurable thresholds.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/temperature_humidity.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/temperature_humidity.yaml
   input:
     device_id:
       name: Domogotchi device id

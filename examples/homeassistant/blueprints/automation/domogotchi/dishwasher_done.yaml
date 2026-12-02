@@ -2,7 +2,7 @@ blueprint:
   name: Domogotchi – dishwasher completed
   description: Celebrates when the dishwasher finishes.
   domain: automation
-  source_url: https://github.com/domogotchi/domogotchi/blob/main/examples/homeassistant/blueprints/automation/domogotchi/dishwasher_done.yaml
+  source_url: https://github.com/cyrinux/domogotchi-rpizero-eink-ha/blob/main/examples/homeassistant/blueprints/automation/domogotchi/dishwasher_done.yaml
   input:
     device_id:
       name: Domogotchi device id
