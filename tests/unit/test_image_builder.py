@@ -220,3 +220,17 @@ def test_firstboot_defers_wlan0_to_cloud_init_netplan():
     assert script.index(detect) < script.index("Setting Wi-Fi regulatory country")
     assert "rm -f /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection" in script
     assert "WIFI_FROM_NETPLAN=1" in script
+
+
+def test_firstboot_installs_and_enables_ssh():
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    builder = (ROOT / "scripts" / "build-image.sh").read_text(encoding="utf-8")
+    # The flag survives into the provision env used by firstboot.
+    assert "SSH_ENABLED=$SSH_ENABLED" in builder
+    assert "ssh" in builder and "::/ssh" in builder  # Pi OS marker file
+    # Firstboot must enable sshd independently of the boot marker, which is
+    # deleted once provisioning succeeds.
+    assert 'if [ "${SSH_ENABLED:-1}" = "1" ]; then' in script
+    assert "apt-get install -y -qq openssh-server" in script
+    assert "systemctl enable ssh.service" in script
+    assert "systemctl unmask ssh.service ssh.socket" in script

@@ -198,6 +198,22 @@ if [ -n "${RTC_CHIP:-}" ]; then
   fi
 fi
 
+# The userconf/ssh markers are removed above once provisioning succeeds, so
+# guarantee SSH on every boot from here on.  This is an early, idempotent step:
+# it must not depend on the apt steps that follow.
+if [ "${SSH_ENABLED:-1}" = "1" ]; then
+  if ! dpkg -s openssh-server >/dev/null 2>&1; then
+    log "Installing openssh-server"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server >/dev/null 2>&1 \
+      || log "could not install openssh-server yet; relying on the image's default"
+  fi
+  # sshd only starts on bookworm+ when the ssh switch is not off.
+  systemctl unmask ssh.service ssh.socket >/dev/null 2>&1 || true
+  systemctl enable ssh.service >/dev/null 2>&1 || true
+  systemctl start ssh.service >/dev/null 2>&1 || systemctl start ssh.socket >/dev/null 2>&1 || true
+  log "SSH enabled (sshd on port 22)"
+fi
+
 log "Extracting bundled Domogotchi payload"
 mkdir -p /opt/domogotchi-src
 tar -xzf "$PAYLOAD" -C /opt/domogotchi-src

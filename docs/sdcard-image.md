@@ -61,6 +61,20 @@ Optional hardware flags:
   `ssh pi@10.3.14.15`. This works even if Wi-Fi never connects, so you can read
   `/boot/firmware/domogotchi-firstboot.log` and `journalctl`.
 
+**AP compatibility notes** (seen with a Turris/OpenWrt AP on the IOT SSID):
+
+- The access point must transmit in the same country: a router left on its
+  default (often `US`) with a Pi at `--wifi-country FR` can fail the Wi-Fi
+  association and leave `wlan0` without a lease. Check
+  `uci get wireless.radio1.country` on the AP.
+- `trucmuche (iot)` uses WPA3 SAE in mixed mode with `sae_pwe=2` (H2E only);
+  Raspberry Pi OS `wpa_supplicant` supports it, but older firmware images may
+  negotiate a different SAE method and fail. Test with `nmcli`/`wpa_cli`, or use
+  the 2.4 GHz SSID from `--wifi-ssid`.
+- If the Pi never appears in the AP's DHCP logs, firstboot likely never reached
+  the network: read `/boot/firmware/domogotchi-firstboot.log` and use the USB
+  gadget (`--usb-gadget`, `ssh pi@USB_ADDRESS`) to inspect it offline.
+
 Wi-Fi and `usb0` go in the boot partition's cloud-init `network-config`, which
 Raspberry Pi OS Trixie applies on first boot, before the Domogotchi first-boot
 script runs. That file holds the Wi-Fi password, so it is deleted once
@@ -95,7 +109,10 @@ On first boot:
 - Example automatic rules/scenes (or direct mode if selected).
 - WiFi: NetworkManager keyfile for Bookworm/Trixie and a legacy
   `wpa_supplicant.conf` fallback.
-- Login user/password via `userconf.txt`; SSH enablement.
+- Login user/password via `userconf.txt`. SSH is enabled by default (`--no-ssh`
+  disables it): the `ssh` marker file enables sshd before Domogotchi exists, and
+  first boot additionally installs `openssh-server` and enables `ssh.service`,
+  so sshd keeps running after provisioning even once the marker is removed.
 - Hostname.
 - Kernel command line first-boot hook (`systemd.run`) and a bundled payload tar.
 
@@ -111,6 +128,11 @@ boot can retry; inspect the log on the boot partition.
 - The generated login password is printed only if it was auto-generated; change
   it after first login.
 - First-boot install time on a Pi Zero W can be several minutes (apt + venv).
+- The device must be able to reach the MQTT broker. On a segmented network
+  (e.g. an IOT VLAN), the broker usually sits on another subnet or VLAN, so the
+  firewall must allow `<iot subnet> -> <broker ip>:<broker port>/tcp` and the
+  router must forward between the zones; a broker bound to `127.0.0.1` is not
+  reachable at all. Without this the display stays on its offline screen.
 - The script assumes the Raspberry Pi OS boot path `/boot/firmware` by default;
   pass `--boot-path /boot` for older Bullseye images.
 - It uses the current official image URL; pass `--image path/to/img.xz` for a

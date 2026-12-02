@@ -92,6 +92,29 @@ def test_characters_discovery_and_display_test(tmp_path, capsys):
         assert (out_dir / f"display-test-{pattern}.png").is_file()
 
 
+def test_test_message_prints_topic_and_payload(capsys):
+    assert (
+        main(
+            [
+                "test-message",
+                "--config",
+                str(ROOT / "examples/config.yaml"),
+                "--message",
+                "Hello HA",
+                "--severity",
+                "warning",
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "domogotchi/living-room/message/set" in out
+    assert '"message": "Hello HA"' in out
+    assert '"severity": "warning"' in out
+    assert "action: mqtt.publish" in out
+    assert "action: notify.send_message" in out
+
+
 def test_blank_display_simulator_is_noop(capsys):
     assert main(["blank-display", "--config", str(ROOT / "examples/config.simulator.yaml")]) == 0
     assert "nothing to blank" in capsys.readouterr().out

@@ -6,6 +6,7 @@ import argparse
 import importlib
 import json
 import logging
+import shlex
 import signal
 import sys
 import threading
@@ -135,6 +136,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     discovery.add_argument("--json", action="store_true", help="print one JSON object")
 
+    test_message = subparsers.add_parser(
+        "test-message",
+        parents=[common],
+        help="print the MQTT payload that shows a custom message on the display",
+    )
+    test_message.add_argument("--title", default="Domogotchi", help="message title")
+    test_message.add_argument("--message", default="Hello from test-message", help="message body")
+    test_message.add_argument(
+        "--severity",
+        default="info",
+        choices=["info", "warning", "critical"],
+        help="notification severity (critical ignores quiet hours/sleep)",
+    )
+    test_message.add_argument(
+        "--topic", help="override the MQTT command topic (default: <prefix>/<device>/message/set)"
+    )
+
     subparsers.add_parser("version", help="print the version")
     return parser
 
@@ -220,6 +238,10 @@ def _dispatch(args) -> int:
             for pack in packs:
                 print(f"{pack.id:10} {pack.name:20} {pack.description}")
         return 0
+
+    if args.command == "test-message":
+        setup_logging(config.logging, level_override=args.log_level)
+        return _test_message(config, args)
 
     if args.command == "discovery":
         topics = Topics.from_config(config)
@@ -464,6 +486,45 @@ def _display_test(config: Config, args) -> int:
             time.sleep(1.5)
     finally:
         display.close()
+    return 0
+
+
+def _test_message(config: Config, args) -> int:
+    """Print the payload for ``SetMessageCommand`` as a Home Assistant service call.
+
+    The message command topic accepts either a plain string or a JSON object
+    with ``message`` and optional ``title``/``severity``/``duration`` keys.
+    """
+    topics = Topics.from_config(config)
+    topic = args.topic or topics.message_set
+    payload = {
+        "message": args.message,
+        "title": args.title,
+        "severity": args.severity,
+    }
+    print(f"MQTT topic: {topic}")
+    print(f"Payload:    {json.dumps(payload)}")
+    print()
+    print("Raw publish (mosquitto):")
+    print(f"  mosquitto_pub -h {config.mqtt.host} -p {config.mqtt.port} -t '{topic}' \\")
+    print(f"    -m {shlex.quote(json.dumps(payload))}")
+    print()
+    print("Home Assistant (Developer tools -> Actions -> YAML mode):")
+    print("  action: mqtt.publish")
+    print("  data:")
+    print(f"    topic: {topic}")
+    print(f"    payload: {json.dumps(json.dumps(payload))}")
+    print("    qos: 1")
+    print()
+    print("Or with the notify entity (default: notify.send_message):")
+    print("  action: notify.send_message")
+    print("  target:")
+    print(f"    entity_id: notify.{config.device.id}_notification")
+    print("  data:")
+    print(f"    message: {json.dumps(args.message)}")
+    print(f"    title: {json.dumps(args.title)}")
+    print()
+    print(f"Home state topic for rule-driven tests: {config.home_state_topic}")
     return 0
 
 
