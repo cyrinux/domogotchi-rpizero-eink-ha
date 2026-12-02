@@ -207,3 +207,16 @@ def test_enable_rtc_config_ignores_board_filtered_lines(tmp_path):
     lines = config.read_text(encoding="utf-8").splitlines()
     assert lines.count("dtparam=i2c_arm=on") == 2
     assert lines[-1] == "dtoverlay=i2c-rtc,ds3231"
+
+
+def test_firstboot_defers_wlan0_to_cloud_init_netplan():
+    """cloud-init owns wlan0: firstboot must not add a duplicate NM profile."""
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    detect = "grep -qs 'wlan0' /etc/netplan/*.yaml"
+    assert detect in script
+    # The cloud-init branch is decided before the country/rfkill block runs, so
+    # the regulatory domain is still set without duplicating the Wi-Fi profile.
+    assert script.index(detect) < script.index("rfkill unblock wifi")
+    assert script.index(detect) < script.index("Setting Wi-Fi regulatory country")
+    assert "rm -f /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection" in script
+    assert "WIFI_FROM_NETPLAN=1" in script

@@ -80,22 +80,34 @@ if [ -f /etc/hosts ]; then
   sed -i "s/127\.0\.1\.1.*/127.0.1.1\t${TARGET_HOSTNAME}/" /etc/hosts || true
 fi
 
+# A cloud-init network-config on the boot partition already defines wlan0.
+# Keep it as the single source of truth: adding a NetworkManager profile on
+# top gives systemd-networkd two managers for wlan0, and the extra DHCP client
+# requests another lease, which some APs/controllers do not tolerate.
+WIFI_FROM_NETPLAN=0
+if [ -n "$WIFI_SSID" ] && grep -qs 'wlan0' /etc/netplan/*.yaml; then
+  WIFI_FROM_NETPLAN=1
+fi
 if [ -n "$WIFI_SSID" ]; then
+  # Pi OS keeps Wi-Fi soft-blocked until a country is configured.  cloud-init's
+  # regulatory-domain covers the first boot, but a fresh install must not rely
+  # on it being applied, so set the country again and unblock the radio.
   log "Setting Wi-Fi regulatory country ${WIFI_COUNTRY}"
   iw reg set "$WIFI_COUNTRY" >/dev/null 2>&1 || true
-  # Pi OS keeps Wi-Fi soft-blocked until a country is configured.
   rfkill unblock wifi >/dev/null 2>&1 || true
   if command -v raspi-config >/dev/null 2>&1; then
     raspi-config nonint do_wifi_country "$WIFI_COUNTRY" >/dev/null 2>&1 || true
   fi
-fi
-if [ -n "$WIFI_SSID" ] && grep -qs 'wlan0' /etc/netplan/*.yaml; then
-  log "Wi-Fi already configured by cloud-init network-config; not adding a duplicate profile"
-  WIFI_FROM_NETPLAN=1
-else
-  WIFI_FROM_NETPLAN=0
+  if [ "$WIFI_FROM_NETPLAN" -eq 1 ] && [ -f /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection ]; then
+    log "Removing the NetworkManager profile that duplicates cloud-init's wlan0"
+    rm -f /etc/NetworkManager/system-connections/domogotchi-wifi.nmconnection
+    if command -v nmcli >/dev/null 2>&1; then
+      nmcli connection reload >/dev/null 2>&1 || true
+    fi
+  fi
 fi
 if [ -n "$WIFI_SSID" ] && [ "$WIFI_FROM_NETPLAN" -eq 1 ]; then
+  log "Wi-Fi managed by cloud-init network-config; waiting for a lease"
   for attempt in $(seq 1 20); do
     if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 || ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
       log "Network is reachable"
