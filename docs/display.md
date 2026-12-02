@@ -73,21 +73,31 @@ Home Assistant one: check `domogotchi display-test`, SPI and the ribbon cable
 ### Blanking the panel at boot
 
 The panel keeps the last image in its RAM through power cycles, so without help
-you would see yesterday's frame until the first tick. The shipped systemd unit
-therefore runs `domogotchi blank-display --settle 1` as `ExecStartPre`: it
-initializes the driver, drives the panel white (`Clear(0xFF)`), waits one second
-for the e-paper refresh to finish, then puts the panel in deep sleep. The app's
-first frame then wakes it with a full refresh, so the screen goes
-**blank → first frame** instead of showing stale content.
+you would see yesterday's frame until the first tick. `domogotchi run`
+therefore blanks the panel in-process before the first tick: it initializes the
+driver, drives the panel white (`Clear(0xFF)`) and immediately paints the first
+frame, all inside the same service start. There is no separate
+`ExecStartPre` process, so the window where the panel is white without anyone
+holding GPIO/SPI is only the driver hand-off, and the first tick runs
+immediately after `start()` instead of waiting for the one-second wake-up.
 
-Run it manually before starting the service, or from a timer:
+On the V2 panel the boot clear uses a full update, and the partial LUT is
+rewritten register-by-register instead of calling `init()` a second time — a
+repeated init re-asserts the full-update window/cursor and on some V2 revisions
+leaves the panel blank after the clear. If the blank fails (SPI busy, GPIO
+not ready), it is logged and the app starts normally; the first frame still
+does a full refresh.
+
+`domogotchi blank-display` performs the same clear as a standalone command and
+then puts the panel in deep sleep, for when you want the screen blank without
+running the app (e.g. before shutdown):
 
 ```bash
-/opt/domogotchi/venv/bin/domogotchi blank-display --config /etc/domogotchi/config.yaml
+/opt/domogotchi/venv/bin/domogotchi blank-display --config /etc/domogotchi/config.yaml [--settle 1]
 ```
 
-`--settle` defaults to `0`; the unit passes `1` so the visible flash is
-complete before sleep. On the simulator model the command is a no-op.
+`--settle` waits before deep sleep so the visible flash completes. On the
+simulator model the command is a no-op.
 
 ## Fonts
 

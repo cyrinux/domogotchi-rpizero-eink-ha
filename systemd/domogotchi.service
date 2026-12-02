@@ -13,9 +13,6 @@ UMask=0027
 WorkingDirectory=/opt/domogotchi
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-/etc/domogotchi/secrets.env
-# Blank the panel before the app starts so the stale power-on image is replaced
-# by white instead of sitting there until the first rendered frame.
-ExecStartPre=-/opt/domogotchi/venv/bin/domogotchi blank-display --settle 1 --config /etc/domogotchi/config.yaml
 ExecStart=/opt/domogotchi/venv/bin/domogotchi run --config /etc/domogotchi/config.yaml
 Restart=always
 RestartSec=5

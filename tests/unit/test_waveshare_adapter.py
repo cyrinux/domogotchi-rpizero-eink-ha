@@ -212,25 +212,87 @@ def test_blank_boot_frame_whites_then_sleeps(fake_driver, monkeypatch):
     monkeypatch.setattr(waveshare.time, "sleep", lambda seconds: sleeps.append(seconds))
     epd_module = SimpleNamespace(EPD=lambda: fake_driver)
     info = SimpleNamespace(key="waveshare_2in13_v3")
-    waveshare.blank_boot_frame(epd_module, info, spi_bus=0, spi_device=1, delay_s=1.5)
-    assert fake_driver.calls == [("spi", 0, 1), ("init",), ("clear", 0xFF), ("sleep",)]
+    result = waveshare.blank_boot_frame(epd_module, info, spi_bus=0, spi_device=1, delay_s=1.5)
+    assert fake_driver.calls == [
+        ("spi", 0, 1),
+        ("init",),
+        ("clear", 0xFF),
+        ("clear", 0xFF),
+        ("sleep",),
+    ]
     assert sleeps == [1.5]
+    assert result == waveshare.BootFrameResult(True, False, "panel cleared and put to sleep")
 
 
-def test_blank_boot_frame_v2_uses_full_then_partial_lut(fake_driver):
+def test_blank_boot_frame_reuse_leaves_panel_awake(fake_driver):
     epd_module = SimpleNamespace(EPD=lambda: fake_driver)
-    waveshare.blank_boot_frame(epd_module, SimpleNamespace(key="waveshare_2in13_v2"))
-    assert [call[0] for call in fake_driver.calls] == ["spi", "init", "clear", "init", "sleep"]
+    result = waveshare.blank_boot_frame(
+        epd_module, SimpleNamespace(key="waveshare_2in13_v4"), reuse=True
+    )
+    assert [call[0] for call in fake_driver.calls] == ["spi", "init", "clear", "clear"]
+    assert result.blanked and result.reusable
+
+
+def test_blank_boot_frame_v2_restores_partial_lut(fake_driver):
+    epd_module = SimpleNamespace(EPD=lambda: fake_driver)
+    info = SimpleNamespace(key="waveshare_2in13_v2")
+    waveshare.blank_boot_frame(epd_module, info)
+    assert [call[0] for call in fake_driver.calls] == [
+        "spi",
+        "init",
+        "clear",
+        "clear",
+        "init",
+        "sleep",
+    ]
     assert fake_driver.calls[1] == ("init", 0)
-    assert fake_driver.calls[3] == ("init", 1)
+    assert fake_driver.calls[4] == ("init", 1)
+    fake_driver.calls.clear()
+    waveshare.blank_boot_frame(epd_module, info, reuse=True)
+    # Reuse path rewrites the partial LUT registers instead of a second init,
+    # which would re-assert the full-update window and can blank the panel.
+    assert [call[0] for call in fake_driver.calls] == ["spi", "init", "clear", "clear"]
+    assert ("init", 1) not in fake_driver.calls
 
 
-def test_blank_boot_frame_wraps_driver_errors(fake_driver):
+def test_blank_boot_frame_reports_errors_instead_of_raising(fake_driver):
     class Exploding(FakeDriver):
         def init(self, *args):
             raise OSError("spi busy")
 
-    with pytest.raises(DisplayError):
-        waveshare.blank_boot_frame(
-            SimpleNamespace(EPD=lambda: Exploding()), SimpleNamespace(key="waveshare_2in13_v4")
-        )
+    result = waveshare.blank_boot_frame(
+        SimpleNamespace(EPD=lambda: Exploding()), SimpleNamespace(key="waveshare_2in13_v4")
+    )
+    assert result.blanked is False and result.reusable is False
+    assert "spi busy" in result.detail
+
+
+def test_display_takes_over_boot_frame(fake_driver):
+    display = make_display()
+    epdconfig = SimpleNamespace(configure_spi=lambda bus, device: None)
+    display.take_over_boot_frame(fake_driver, epdconfig)
+    assert display._initialized is True
+    fake_driver.calls.clear()
+    display.initialize()  # already ready: no second init/clear before frame one
+    assert fake_driver.calls == []
+    display.display(image(), partial=True)
+    assert ("init",) not in fake_driver.calls  # init is only reached through display()
+    assert ("display",) in [(call[0],) for call in fake_driver.calls]
+
+
+def test_sleep_after_boot_frame_already_asleep_still_releases(fake_driver):
+    class SleepTwice(FakeDriver):
+        def sleep(self):
+            self.calls.append(("sleep",))
+            if sum(1 for call in self.calls if call[0] == "sleep") > 1:
+                raise RuntimeError("module_exit called twice")
+
+    driver = SleepTwice()
+    display = make_display()
+    display.take_over_boot_frame(driver, SimpleNamespace(configure_spi=lambda *a: None))
+    display.initialize()  # first frame consumes the boot-frame state
+    assert display._boot_frame_active is False
+    display.display(image(), partial=True)
+    driver.calls.clear()
+    display.sleep()
+    assert display._initialized is False

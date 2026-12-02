@@ -110,9 +110,10 @@ time zone and MQTT TCP reachability. It never prints secrets.
 panel. With `display.model: simulator` it writes test patterns to PNG files
 instead.
 
-`blank-display` drives the panel white and puts it in deep sleep; the systemd
-unit runs it as `ExecStartPre` so the screen is blank while the service starts.
-With `display.model: simulator` it is a no-op.
+`blank-display` drives the panel white and puts it in deep sleep, for when you
+want the screen blank without running the app. `domogotchi run` already blanks
+the panel in-process before painting its first frame. With
+`display.model: simulator` the command is a no-op.
 
 ## Upgrade
 

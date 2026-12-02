@@ -275,6 +275,7 @@ def _dispatch(args) -> int:
         if config.source_path is None:
             LOG.warning("no configuration file found; using built-in defaults")
         app = Application(config)
+        _blank_for_run(config, app)
         stop = threading.Event()
 
         def _signal_handler(signum, frame):
@@ -466,21 +467,43 @@ def _display_test(config: Config, args) -> int:
     return 0
 
 
+def _blank_for_run(config: Config, app: Application) -> None:
+    """Replace the stale power-on image with white before the first tick."""
+    display = app.display
+    if not isinstance(display, WaveshareDisplay):
+        return
+    info = resolve_display_model(config.display.model)
+    epd_module = importlib.import_module(_DRIVER_MODULES[info.key])
+    result = blank_boot_frame(
+        epd_module,
+        info,
+        spi_bus=config.display.spi_bus,
+        spi_device=config.display.spi_device,
+        reuse=True,
+    )
+    if not result.reusable:
+        LOG.warning("startup blank frame: %s", result.detail)
+        return
+    epdconfig = importlib.import_module("domogotchi.hardware.waveshare_epd.epdconfig")
+    display.take_over_boot_frame(epd_module.EPD(), epdconfig)
+    LOG.info("startup blank frame: %s", result.detail)
+
+
 def _blank_display(config: Config, args) -> int:
     info = resolve_display_model(config.display.model)
     if info.driver == "simulated":
         print("simulator model selected; nothing to blank")
         return 0
     epd_module = importlib.import_module(_DRIVER_MODULES[info.key])
-    blank_boot_frame(
+    result = blank_boot_frame(
         epd_module,
         info,
         spi_bus=config.display.spi_bus,
         spi_device=config.display.spi_device,
         delay_s=max(0.0, float(args.settle)),
     )
-    print(f"display {info.label} set to white and sleeping")
-    return 0
+    print(f"display {info.label}: {result.detail}")
+    return 0 if result.blanked else 1
 
 
 def _draw_test_text(canvas: Canvas, config: Config) -> None:

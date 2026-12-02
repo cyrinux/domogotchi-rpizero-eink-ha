@@ -34,11 +34,11 @@ MQTT reachability. It never prints secrets.
   hardware/driver issue, not a Home Assistant one.
 - If the image is upside down, set `display.orientation` (usually 180 for the
   Pwnagotchi mounting).
-- If an old/power-on image stays visible before the first frame, the service
-  already blanks the panel at start (`domogotchi blank-display` in
-  `ExecStartPre`). Check `journalctl -u domogotchi` for
-  `display ... set to white and sleeping`; a failure there is non-fatal and the
-  app still starts.
+- If an old/power-on image stays visible before the first frame, check
+  `journalctl -u domogotchi` for `startup blank frame: ...` and
+  `initialized Waveshare ... display`. A failed blank (`could not blank the
+  panel at start`) is non-fatal: the app still starts and the first frame does a
+  full refresh.
 - Some panels need a longer busy wait; the official driver is used and the app
   retries SPI errors. Check logs for `display refresh failed` and `display
   recovered`.

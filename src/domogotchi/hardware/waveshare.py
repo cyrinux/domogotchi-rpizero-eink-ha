@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import logging
 import time
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from PIL import Image
 
@@ -32,6 +32,14 @@ _DRIVER_MODULES = {
 _WHITE_RAM = 0xFF
 
 
+class BootFrameResult(NamedTuple):
+    """What ``blank_boot_frame`` did and whether the panel can be reused."""
+
+    blanked: bool
+    reusable: bool
+    detail: str
+
+
 def blank_boot_frame(
     epd_module: Any,
     display_info: Any,
@@ -39,30 +47,71 @@ def blank_boot_frame(
     spi_bus: int = 0,
     spi_device: int = 0,
     delay_s: float = 0.0,
-) -> None:
-    """Initialize the panel, drive it white and leave it in deep sleep.
+    reuse: bool = False,
+) -> BootFrameResult:
+    """Drive the panel white at start.
 
-    Used before the application starts (``domogotchi blank-display``) so the
-    power-on image left in panel RAM is cleared instead of staying on screen.
-    ``delay_s`` waits before sleeping so the e-paper has time to complete the
-    refresh.  Errors are raised as :class:`DisplayError`.
+    Used by ``domogotchi run`` before the first tick so the image left in panel
+    RAM by the previous run does not stay on screen.  The clear is issued twice
+    so both the visible refresh and the panel RAM end up white.  ``reuse``
+    keeps the driver initialized and returns it to the caller (``domogotchi run``
+    continues in the same process); otherwise the panel enters deep sleep for
+    power saving.  Driver errors are logged and reported in the result
+    instead of raised, so a slow or busy panel never prevents the app from
+    starting.
     """
-    epdconfig = importlib.import_module("domogotchi.hardware.waveshare_epd.epdconfig")
-    epdconfig.configure_spi(spi_bus, spi_device)
-    driver = epd_module.EPD()
+    importlib.import_module("domogotchi.hardware.waveshare_epd.epdconfig").configure_spi(
+        spi_bus, spi_device
+    )
     try:
+        driver = epd_module.EPD()
+        # Clear twice: the first refresh repaints the stale image, the second
+        # guarantees the visible output and panel RAM (0x24) end up white.
         if display_info.key == "waveshare_2in13_v2":
             driver.init(driver.FULL_UPDATE)
             driver.Clear(_WHITE_RAM)
-            driver.init(driver.PART_UPDATE)
+            driver.Clear(_WHITE_RAM)
+            if reuse:
+                _restore_partial_lut(driver)
+            else:
+                driver.init(driver.PART_UPDATE)
         else:
             driver.init()
             driver.Clear(_WHITE_RAM)
+            driver.Clear(_WHITE_RAM)
         if delay_s > 0:
             time.sleep(delay_s)
+        if reuse:
+            return BootFrameResult(True, True, "panel cleared and left ready")
         driver.sleep()
+        return BootFrameResult(True, False, "panel cleared and put to sleep")
     except (OSError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
-        raise DisplayError(f"cannot blank Waveshare display: {exc}") from exc
+        LOG.warning("could not blank the panel at start: %s", exc)
+        return BootFrameResult(False, False, f"blanking failed: {exc}")
+
+
+def _restore_partial_lut(driver: Any) -> None:
+    """Switch the V2 panel back to the partial LUT without a second init.
+
+    A repeated ``init()`` re-asserts the full-update window/cursor, and on some
+    V2 revisions that sequence leaves the panel blank after the clear, so only
+    the LUT registers (VCOM, 0x32, 0x37, 0x22/0x20, border) are rewritten.
+    """
+    driver.send_command(0x2C)
+    driver.send_data(0x26)
+    driver.ReadBusy()
+    driver.send_command(0x32)
+    for count in range(70):
+        driver.send_data(driver.lut_partial_update[count])
+    driver.send_command(0x37)
+    for value in (0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00):
+        driver.send_data(value)
+    driver.send_command(0x22)
+    driver.send_data(0xC0)
+    driver.send_command(0x20)
+    driver.ReadBusy()
+    driver.send_command(0x3C)
+    driver.send_data(0x01)
 
 
 class WaveshareDisplay(DisplayBackend):
@@ -79,7 +128,30 @@ class WaveshareDisplay(DisplayBackend):
         self._partial_count = 0
         self._last_full_at: Optional[float] = None
         self._closed = False
+        self._boot_frame_active = False
         self.driver_kind = info.key.replace("waveshare_2in13_", "")
+
+    def take_over_boot_frame(self, driver: Any, epdconfig: Any) -> None:
+        """Adopt the driver left initialized by ``blank_boot_frame(reuse=True)``.
+
+        The blanked panel is not asleep, so ``initialize()`` must not reset and
+        re-clear it before the first frame; that sequence is also what leaves a
+        blank panel stuck when a reset/init step fails on some panel revisions.
+        """
+        self.driver = driver
+        self.epdconfig = epdconfig
+        self._initialized = True
+        self._boot_frame_active = True
+        self._needs_full = True
+        self._partial_count = 0
+
+    def initialize(self) -> None:
+        if self._initialized:
+            if self._boot_frame_active:
+                self._boot_frame_active = False
+                LOG.debug("using panel state left by the startup blank frame")
+            return
+        self._initialize_hardware()
 
     @property
     def capabilities(self) -> DisplayCapabilities:
@@ -92,9 +164,7 @@ class WaveshareDisplay(DisplayBackend):
             recommended_partial_limit=self.info.recommended_partial_limit,
         )
 
-    def initialize(self) -> None:
-        if self._initialized:
-            return
+    def _initialize_hardware(self) -> None:
         try:
             driver_module = importlib.import_module(_DRIVER_MODULES[self.info.key])
             self.epdconfig = importlib.import_module("domogotchi.hardware.waveshare_epd.epdconfig")
@@ -201,8 +271,16 @@ class WaveshareDisplay(DisplayBackend):
             return
         try:
             assert self.driver is not None
-            self.driver.sleep()
+            try:
+                # The blank frame may already have deep-slept the panel; the
+                # driver's module_exit() must still run to release GPIO/SPI.
+                self.driver.sleep()
+            except RuntimeError as exc:
+                if not self._boot_frame_active:
+                    raise
+                LOG.debug("panel already asleep before shutdown: %s", exc)
             self._initialized = False
+            self._boot_frame_active = False
             self._needs_full = True
             LOG.debug("display entered deep sleep")
         except (OSError, RuntimeError, AttributeError) as exc:

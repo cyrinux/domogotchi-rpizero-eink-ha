@@ -276,6 +276,12 @@ class Application:
     def run(self, stop_event: Optional[threading.Event] = None) -> None:
         self.start()
         try:
+            # Paint right away instead of waiting for the first one-second wake-up
+            # (systemd only reports "active" once run() is executing).
+            try:
+                self.tick()
+            except Exception:
+                LOG.exception("first application tick failed; continuing")
             while not self._stop.is_set() and (stop_event is None or not stop_event.is_set()):
                 self._wake.wait(timeout=1.0)
                 self._wake.clear()

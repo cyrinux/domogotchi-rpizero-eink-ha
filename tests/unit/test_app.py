@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import replace
 
 from domogotchi.app.application import Application
@@ -402,3 +403,26 @@ def test_normal_changes_use_partial_refresh(config, clock):
     app.submit_home_state({"sensors": {"temperature": 23}})
     app.step()
     assert app.display.full_refresh_count == initial_full  # a later frame may be partial
+
+
+def test_run_paints_first_frame_immediately():
+    """run() must render before the first wake-up so the panel is never left blank."""
+    from domogotchi.app.application import Application
+    from domogotchi.config.loader import load_config_from_dict
+    from domogotchi.hardware.base import SimulatedDisplay
+    from domogotchi.mqtt.fake import FakeTransport
+
+    config = load_config_from_dict(
+        {
+            "device": {"persist_runtime": False},
+            "display": {"model": "simulator"},
+            "mqtt": {"enabled": False},
+        },
+        base_dir="/tmp",
+    )
+    display = SimulatedDisplay(config)
+    app = Application(config, display=display, transport=FakeTransport())
+    stop = threading.Event()
+    stop.set()
+    app.run(stop)
+    assert display.refresh_count == 1
