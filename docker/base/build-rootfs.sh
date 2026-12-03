@@ -119,11 +119,12 @@ if [ -n "$RASPIAN_KEYRING" ]; then
     "--aptopt=Dir::Etc::Trusted \"${KEYRING_DIR}/raspbian-archive-keyring.gpg\""
     "--aptopt=Dir::Etc::TrustedParts \"${KEYRING_DIR}\""
   )
-  # Keep it in the chroot too, for the second install pass.
-  SETUP_HOOKS+=(
-    '--setup-hook=mkdir -p "$1/etc/apt/trusted.gpg.d"'
-    "--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/"
-  )
+  # Keep it in the chroot too, for the second install pass. $1 is expanded by
+  # mmdebstrap at hook time, not by bash, so it stays literal on purpose.
+  # shellcheck disable=SC2016
+  hook_mkdir='--setup-hook=mkdir -p "$1/etc/apt/trusted.gpg.d"'
+  SETUP_HOOKS+=("$hook_mkdir")
+  SETUP_HOOKS+=("--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/")
 else
   # Without a keyring apt cannot verify Raspbian's InRelease and refuses the
   # suite ("is not signed"); [trusted=yes] is applied by mmdebstrap instead.
