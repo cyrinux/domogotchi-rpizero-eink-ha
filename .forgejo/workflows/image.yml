@@ -90,9 +90,22 @@ jobs:
                          "PROVISIONED"):
               if has(secret):
                   sys.exit(f"generic image contains a credential file: {secret}")
-          for required in ("DOMOGOTCHI-FIRSTBOOT.SH", "DOMOGOTCHI-IMAGE.TAR.GZ", "DOMOGOTCHI-HOST"):
-              if not has(required):
-                  sys.exit(f"generic image is missing: {required}")
+          # mdir shows 8.3-truncated names (DOMOGO~1.SH) for long FAT names;
+          # matching the "DOMOGO" prefix is enough to spot the firstboot hook,
+          # image tarball and host bundle directory.
+          # Long FAT names are truncated to DOMOGO~N by mdir, so check content
+          # rather than names: the hook must mention systemd.run, the host
+          # bundle must carry install.sh, and a payload must exist.
+          hook = subprocess.run(["mtype", "-i", "boot.img", "::/domogotchi-firstboot.sh"],
+                                capture_output=True, text=True, check=False).stdout
+          if "systemd.run" not in hook:
+              sys.exit("generic image is missing the firstboot hook")
+          host = subprocess.run(["mtype", "-i", "boot.img", "::/domogotchi-host/scripts/install.sh"],
+                                capture_output=True, text=True, check=False).stdout
+          if "--docker) MODE=docker" not in host:
+              sys.exit("generic image is missing the host bundle (install.sh)")
+          if not any("DOMOGO" in line and "GZ" in line for line in listing.splitlines()):
+              sys.exit("generic image is missing the container tarball or source payload")
           # Raspberry Pi OS ships a commented-out sample network-config; a
           # provisioned one is active YAML with an access point and a password.
           if has("NETWORK-CONFIG"):
