@@ -96,10 +96,13 @@ fi
 for tool in mmdebstrap tar; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool missing: $tool"
 done
-# `--keyring` only affects apt as run by mmdebstrap and is awkward with
-# multiple mirrors; instead the key is copied into the chroot's
-# /etc/apt/trusted.gpg.d by a setup hook, which runs before the first
-# "apt update" and stays visible to apt inside the chroot afterwards.
+# Raspbian signs with its own key. mmdebstrap only trusts a key it can see
+# inside the chroot: the key is copied into /etc/apt/trusted.gpg.d by a setup
+# hook (which runs before the first "apt update"), and the mirror is passed as
+# a one-line apt source with an explicit signed-by pointing at it. This is the
+# documented way to pass a non-Debian key (see mmdebstrap(1), --keyring); using
+# --keyring alone does not work because apt as run by mmdebstrap resolves
+# Dir::Etc::TrustedParts inside the chroot.
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/domogotchi-base.XXXXXX")"
 ROOTFS="${WORKDIR}/rootfs"
 cleanup() { rm -rf "$WORKDIR"; }
@@ -107,29 +110,25 @@ trap cleanup EXIT
 
 MMDEBSTRAP_ARGS=()
 SETUP_HOOKS=()
-if [ -n "$RASPIAN_KEYRING" ]; then
-  [ -s "$RASPIAN_KEYRING" ] || die "missing Raspbian keyring: ${RASPIAN_KEYRING}"
+MIRROR_ARG="$RASPIAN_MIRROR"
+if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
   KEYRING_DIR="${WORKDIR}/keyrings"
   install -d -m 0755 "$KEYRING_DIR"
   install -m 0644 "$RASPIAN_KEYRING" "$KEYRING_DIR/raspbian-archive-keyring.gpg"
   # shellcheck disable=SC2016  # $1 is expanded by mmdebstrap, not by bash
-  # Point apt (as run by mmdebstrap) at the key explicitly: this is read
-  # before the first "apt update", so the InRelease verifies.
-  MMDEBSTRAP_ARGS+=(
-    "--aptopt=Dir::Etc::Trusted \"${KEYRING_DIR}/raspbian-archive-keyring.gpg\""
-    "--aptopt=Dir::Etc::TrustedParts \"${KEYRING_DIR}\""
-  )
-  # Keep it in the chroot too, for the second install pass. $1 is expanded by
-  # mmdebstrap at hook time, not by bash, so it stays literal on purpose.
-  # shellcheck disable=SC2016
   hook_mkdir='--setup-hook=mkdir -p "$1/etc/apt/trusted.gpg.d"'
   SETUP_HOOKS+=("$hook_mkdir")
   SETUP_HOOKS+=("--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/")
+  # Components must match Raspbian's Release file (main contrib non-free rpi
+  # firmware), otherwise apt aborts on a missing index.
+  MIRROR_ARG="deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
+elif [ -n "$RASPIAN_KEYRING" ]; then
+  [ -s "$RASPIAN_KEYRING" ] || die "missing Raspbian keyring: ${RASPIAN_KEYRING}"
+  MMDEBSTRAP_ARGS+=(--keyring="$RASPIAN_KEYRING")
 else
-  # Without a keyring apt cannot verify Raspbian's InRelease and refuses the
-  # suite ("is not signed"); [trusted=yes] is applied by mmdebstrap instead.
   warn "no Raspbian keyring given; Raspbian apt sources will be [trusted=yes]"
 fi
+
 # mmdebstrap runs the target's maintainer scripts under qemu; without the
 # armhf binfmt handler every package postinst fails with "Exec format error".
 if ! grep -qs '^enabled' /proc/sys/fs/binfmt_misc/qemu-arm; then
@@ -151,7 +150,7 @@ if [ "$SKIP_APT" -eq 0 ]; then
     --include="$(IFS=,; printf '%s' "${PACKAGES[*]}")" \
     "${MMDEBSTRAP_ARGS[@]}" "${SETUP_HOOKS[@]}" \
     --chrooted-customize-hook='install -d -m 0755 /opt/domogotchi /etc/domogotchi /var/lib/domogotchi /run/domogotchi' \
-    "$SUITE" "$ROOTFS" "$RASPIAN_MIRROR"
+    "$SUITE" "$ROOTFS" "$MIRROR_ARG"
 fi
 
 # Packages neither Raspbian nor Debian carry are installed in a second pass,

@@ -171,23 +171,6 @@ jobs:
           ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || true
           sudo update-binfmts --display qemu-arm | head -8 || true
 
-      - name: Diagnose apt keyrings inside mmdebstrap
-        run: |
-          set -x
-          d="$(mktemp -d)"
-          cp docker/base/raspbian-archive-keyring.gpg "$d/key.gpg"
-          chmod 644 "$d/key.gpg"
-          curl -sS -o "$d/InRelease" http://raspbian.raspberrypi.com/raspbian/dists/trixie/InRelease
-          cp "$d/InRelease" "$d/inrel"
-          chmod 644 "$d/inrel"
-          sudo mmdebstrap --variant=minbase --architectures=armhf \
-            --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
-            --setup-hook="copy-in $d/key.gpg /etc/apt/trusted.gpg.d/" \
-            --setup-hook="copy-in $d/inrel /tmp/inrel" \
-            --setup-hook='ls -la "$1/etc/apt/trusted.gpg.d/"; od -An -tx1 -N4 "$1/etc/apt/trusted.gpg.d/key.gpg"; gpgv --keyring "$1/etc/apt/trusted.gpg.d/key.gpg" /tmp/inrel 2>&1 | tail -4' \
-            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -25 || true
-          sudo rm -rf "$d"
-
       - name: Build the Raspbian trixie rootfs
         run: |
           sudo ./docker/base/build-rootfs.sh --output "$RUNNER_TEMP/domogotchi-base.tar"

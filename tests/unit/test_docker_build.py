@@ -163,10 +163,11 @@ def test_base_build_verifies_signatures_with_vendored_keys():
     script = read("docker/base/build-rootfs.sh")
     assert "raspbian-archive-keyring.gpg" in script
     # The key must reach apt *inside* the chroot before the first apt update;
-    # --keyring only affects apt as run by mmdebstrap.
+    # --keyring/--aptopt only configure apt as run by mmdebstrap, which resolves
+    # Dir::Etc::TrustedParts inside the chroot and found no key there.
     assert "copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" in script
-    # apt as run by mmdebstrap must also be pointed at the key explicitly.
-    assert "aptopt=Dir::Etc::Trusted" in script
+    # The mirror is a one-line source with an explicit signed-by at that path.
+    assert "deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg]" in script
     assert "signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg" in script
     directives = [
         line for line in script.splitlines() if line.lstrip().startswith(("printf", "deb"))
