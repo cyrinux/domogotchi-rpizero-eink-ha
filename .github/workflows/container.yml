@@ -174,12 +174,13 @@ jobs:
       - name: Diagnose apt keyrings inside mmdebstrap
         run: |
           set -x
-          # Print the temporary apt config mmdebstrap builds, and whether apt
-          # can see the key with it, before deciding how to pass the keyring.
           d="$(mktemp -d)"
+          # After copy-in, run apt ourselves with mmdebstrap's config and see
+          # whether the key in the chroot's trusted.gpg.d is actually used.
           sudo mmdebstrap --variant=minbase --architectures=armhf \
-            --setup-hook='echo "=== MMDEBSTRAP_APT_CONFIG:"; cat "$MMDEBSTRAP_APT_CONFIG"; echo "=== trusted.gpg.d:"; ls -la "$1/etc/apt/trusted.gpg.d/"' \
-            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -40 || true
+            --setup-hook='ls -la "$1/etc/apt/trusted.gpg.d/"; file "$1/etc/apt/trusted.gpg.d/"*; echo "=== apt-config dump:"; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-config dump | grep -i "Dir::Etc::Trusted"' \
+            --setup-hook='set -x; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-get update 2>&1 | tail -5; exit 1' \
+            trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -40 || true
           sudo rm -rf "$d"
 
       - name: Build the Raspbian trixie rootfs
