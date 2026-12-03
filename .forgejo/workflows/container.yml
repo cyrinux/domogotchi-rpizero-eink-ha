@@ -9,9 +9,12 @@ name: Container image
 #
 # Requirements on the runner host:
 #   * a Docker daemon reachable from the job (the runner's docker backend);
-#   * qemu-arm binfmt registered (tonistiigi/binfmt, see the first step). The
-#     runner machine is often ARMv8 and many ARMv8 cores cannot run ARMv6 code
-#     natively, so every build/run is emulated.
+#   * for the container build: qemu-arm binfmt registered via tonistiigi/binfmt
+#     (the first step); the runner machine is often ARMv8 and many ARMv8 cores
+#     cannot run ARMv6 code natively, so every build/run is emulated.
+#   * for the base build: qemu-user-binfmt on the host (mmdebstrap runs the
+#     armhf maintainer scripts directly, and only recognises a handler named
+#     "qemu-arm").
 #   * a REGISTRY_TOKEN secret with package write scope (user token, package:write).
 #
 # The base image (domogotchi-base) is pushed to the same registry namespace and
@@ -138,20 +141,19 @@ jobs:
     name: Build domogotchi-base (linux/arm/v6)
     runs-on: docker
     steps:
-      # mmdebstrap runs the target's maintainer scripts on the host, so binfmt
-      # must be registered on the host kernel, not just in a buildx builder.
-      - name: Register qemu-arm binfmt on the host
-        run: |
-          ${SUDO:-} docker run --privileged --rm tonistiigi/binfmt --install arm/v6
-          ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || true
-
       - name: Check out the repository
         uses: https://data.forgejo.org/actions/checkout@v7
 
-      - name: Install mmdebstrap
+      # mmdebstrap runs the target's maintainer scripts on the host, so it
+      # needs a host binfmt handler named "qemu-arm": qemu-user-binfmt (via
+      # binfmt-support), not tonistiigi/binfmt which registers other names.
+      - name: Install mmdebstrap and qemu-user
         run: |
           ${SUDO:-} apt-get update -qq
-          ${SUDO:-} apt-get install -y -qq --no-install-recommends mmdebstrap debian-archive-keyring binfmt-support
+          ${SUDO:-} apt-get install -y -qq --no-install-recommends \
+            mmdebstrap debian-archive-keyring binfmt-support qemu-user qemu-user-binfmt
+          ${SUDO:-} update-binfmts --enable qemu-arm || true
+          ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || true
 
       - name: Build the Raspbian trixie rootfs
         run: |
