@@ -162,7 +162,9 @@ def test_base_build_verifies_signatures_with_vendored_keys():
     """
     script = read("docker/base/build-rootfs.sh")
     assert "raspbian-archive-keyring.gpg" in script
-    assert "MMDEBSTRAP_ARGS+=(--keyring=" in script
+    # The key must reach apt *inside* the chroot before the first apt update;
+    # --keyring only affects apt as run by mmdebstrap.
+    assert "copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" in script
     assert "signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg" in script
     directives = [
         line for line in script.splitlines() if line.lstrip().startswith(("printf", "deb"))
