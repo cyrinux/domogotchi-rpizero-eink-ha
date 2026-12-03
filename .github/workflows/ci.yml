@@ -73,18 +73,19 @@ jobs:
       - name: Diagnose the Mosquitto environment
         run: |
           set -x
-          sudo aa-status 2>&1 | grep -A3 -i "profiles in enforce" | head -5 || true
           sudo aa-status 2>&1 | grep -i mosquitto || true
-          sudo ls -l /etc/apparmor.d/ 2>/dev/null | grep -i mosquitto || true
-          sudo cat /etc/apparmor.d/usr.sbin.mosquitto 2>/dev/null | head -30 || true
-          echo "--- config under /etc/mosquitto (the profile's allowed path):"
+          echo "--- profile file:"
+          sudo cat /etc/apparmor.d/usr.sbin.mosquitto 2>/dev/null | head -40 || echo "absent"
+          echo "--- config under /etc/mosquitto (written as root):"
           sudo mkdir -p /etc/mosquitto/diag
-          sudo printf 'listener 18837 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > /etc/mosquitto/diag/m.conf
-          timeout 2 mosquitto -c /etc/mosquitto/diag/m.conf 2>&1 | head -3 || true
-          echo "--- with password_file in /etc/mosquitto:"
-          sudo sh -c 'mosquitto_passwd -b -c /etc/mosquitto/diag/passwords pet secret'
-          sudo printf 'listener 18838 127.0.0.1\nallow_anonymous false\npassword_file /etc/mosquitto/diag/passwords\n' > /etc/mosquitto/diag/auth.conf
-          timeout 2 mosquitto -c /etc/mosquitto/diag/auth.conf 2>&1 | head -3 || true
+          printf 'listener 18837 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' | sudo tee /etc/mosquitto/diag/m.conf >/dev/null
+          sudo chmod 644 /etc/mosquitto/diag/m.conf
+          timeout 2 mosquitto -c /etc/mosquitto/diag/m.conf 2>&1 | head -4 || true
+          echo "--- with password_file under /etc/mosquitto:"
+          sudo mosquitto_passwd -b -c /etc/mosquitto/diag/passwords pet secret
+          printf 'listener 18838 127.0.0.1\nallow_anonymous false\npassword_file /etc/mosquitto/diag/passwords\n' | sudo tee /etc/mosquitto/diag/auth.conf >/dev/null
+          sudo chmod 644 /etc/mosquitto/diag/auth.conf /etc/mosquitto/diag/passwords
+          timeout 2 mosquitto -c /etc/mosquitto/diag/auth.conf 2>&1 | head -4 || true
           sudo rm -rf /etc/mosquitto/diag
 
       - name: Run integration tests
