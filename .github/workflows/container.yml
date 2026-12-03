@@ -173,26 +173,20 @@ jobs:
 
       - name: Diagnose apt with the key in the chroot
         run: |
-          set -x
-          for variant in trailing no-trailing sandbox-root; do
-            d="$(mktemp -d)"
-            mkdir -p "$d/kr"
-            cp docker/base/raspbian-archive-keyring.gpg "$d/kr/raspbian.gpg"; chmod 644 "$d/kr/raspbian.gpg"
-            case "$variant" in
-              trailing)     opt='--aptopt=Dir::Etc::TrustedParts "/etc/apt/trusted.gpg.d/"' ;;
-              no-trailing)  opt='--aptopt=Dir::Etc::TrustedParts "/etc/apt/trusted.gpg.d"' ;;
-              sandbox-root) opt='--aptopt=APT::Sandbox::User "root"' ;;
-            esac
-            echo "=== variant: $variant"
-            sudo mmdebstrap --variant=minbase --architectures=armhf "$opt" \
-              --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
-              --setup-hook="copy-in $d/kr/raspbian.gpg /etc/apt/trusted.gpg.d/" \
-              --setup-hook='ls -l "$1/etc/apt/trusted.gpg.d/"' \
-              trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | grep -E "NO_PUBKEY|not signed|running apt-get update|Good|signed" | head -4 || true
-            sudo rm -rf "$d"
-          done
+          set +e
+          d="$(mktemp -d)"
+          cp docker/base/raspbian-archive-keyring.gpg "$d/k.gpg"; chmod 644 "$d/k.gpg"
+          sudo mmdebstrap --variant=minbase --architectures=armhf \
+            --aptopt='Dir::Etc::TrustedParts "/etc/apt/trusted.gpg.d"' \
+            --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
+            --setup-hook="copy-in $d/k.gpg /etc/apt/trusted.gpg.d/raspbian.gpg" \
+            --setup-hook='ls -ln "$1/etc/apt/trusted.gpg.d/"; echo "--- apt-config:"; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-config dump | grep -iE "^Dir::Etc::(trusted|trustedparts)"; echo "--- apt update with that config:"; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-get update -o Debug::Acquire::gpgv=true 2>&1 | grep -iE "gpgv|keyring|NO_PUBKEY|Good|Reading" | head -8' \
+            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ > "$d/out.txt" 2>&1
+          grep -E "trusted|gpgv|NO_PUBKEY|Good|keyring|raspbian.gpg" "$d/out.txt" | head -20
+          sudo rm -rf "$d"
 
       - name: Build the Raspbian trixie rootfs
+        run: |
         run: |
           sudo ./docker/base/build-rootfs.sh --output "$RUNNER_TEMP/domogotchi-base.tar"
           sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/domogotchi-base.tar"
