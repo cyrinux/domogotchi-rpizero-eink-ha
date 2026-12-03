@@ -180,12 +180,17 @@ write_extra_sources() {
     debian_key="signed-by=/usr/share/keyrings/debian-archive-keyring.gpg"
   fi
   install -d -m 0755 "$ROOTFS/etc/apt/sources.list.d"
-  : > "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
-  printf 'deb %s %s %s main\n' "$debian_key" "$DEBIAN_MIRROR" "$SUITE" \
-    >> "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
-  printf 'deb signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg %s %s main\n' \
-    "$RPI_ARCHIVE" "$SUITE" \
-    >> "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+  local sources="$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+  : > "$sources"
+  # Each line carries its own option list; an empty %s would leave a stray
+  # space and apt reports "Malformed entry ... (URI parse)".
+  if [ -n "$debian_key" ]; then
+    printf 'deb [%s] %s %s main\n' "$debian_key" "$DEBIAN_MIRROR" "$SUITE" >> "$sources"
+  else
+    printf 'deb %s %s main\n' "$DEBIAN_MIRROR" "$SUITE" >> "$sources"
+  fi
+  printf 'deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] %s %s main\n' \
+    "$RPI_ARCHIVE" "$SUITE" >> "$sources"
 }
 
 missing=()

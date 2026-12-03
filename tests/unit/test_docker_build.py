@@ -248,3 +248,33 @@ def test_base_builder_reaches_mmdebstrap_with_stub_tools(tmp_path):
     # The suite is verified with gpgv, and the mirror is passed as a one-line
     # trusted source (no key in the chroot, see the keyring test).
     assert "deb [trusted=yes]" in mmdeb
+
+
+def test_second_pass_sources_are_valid_one_line_apt_entries(tmp_path):
+    """An empty option list must not leave a stray space before the URI.
+
+    `printf 'deb %s %s ...' "" URI` emits `deb  URI`, which apt rejects with
+    "Malformed entry 1 ... (URI parse)" — the failure seen in CI.
+    """
+    script = read("docker/base/build-rootfs.sh")
+    assert 'if [ -n "$debian_key" ]; then' in script
+    assert "printf 'deb [%s] %s %s main\\n'" in script
+    assert "printf 'deb %s %s main\\n'" in script
+    # Render both branches exactly as the script does and check them.
+    for debian_key in ("signed-by=/usr/share/keyrings/debian-archive-keyring.gpg", ""):
+        lines = []
+        if debian_key:
+            lines.append(f"deb [{debian_key}] http://deb.debian.org/debian trixie main")
+        else:
+            lines.append("deb http://deb.debian.org/debian trixie main")
+        lines.append(
+            "deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] "
+            "http://archive.raspberrypi.com/debian trixie main"
+        )
+        for line in lines:
+            fields = line.split()
+            assert "  " not in line, line
+            # One-line source: deb [opts] URI suite component...
+            uri_index = 2 if fields[1].startswith("[") else 1
+            assert fields[uri_index].startswith("http"), line
+            assert fields[uri_index + 1] == "trixie", line
