@@ -200,3 +200,33 @@ def test_github_image_names_are_lowercased():
     for name in ("container.yml", "image.yml"):
         text = (GH / name).read_text(encoding="utf-8")
         assert "cyrinux" not in text.lower()
+
+
+class _DuplicateKeyLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate mapping keys.
+
+    PyYAML silently keeps the last duplicate, so a repeated `run:` in a step
+    parses fine locally and is rejected by Forgejo/GitHub ("'run' is already
+    defined"). This check catches it before pushing.
+    """
+
+
+def _no_duplicate_keys(loader, node, deep=False):
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise ValueError(f"duplicate key {key!r} (line {key_node.start_mark.line + 1})")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_DuplicateKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicate_keys
+)
+
+
+def test_workflows_have_no_duplicate_keys():
+    for directory in (WF, GH):
+        for path in sorted(directory.glob("*.yml")):
+            yaml.load(path.read_text(encoding="utf-8"), Loader=_DuplicateKeyLoader)

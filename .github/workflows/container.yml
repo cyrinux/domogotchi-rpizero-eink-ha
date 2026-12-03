@@ -187,7 +187,6 @@ jobs:
 
       - name: Build the Raspbian trixie rootfs
         run: |
-        run: |
           sudo ./docker/base/build-rootfs.sh --output "$RUNNER_TEMP/domogotchi-base.tar"
           sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/domogotchi-base.tar"
           # docker/base/Dockerfile ADD expects this path inside its context.
