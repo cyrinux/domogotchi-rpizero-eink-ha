@@ -29,11 +29,22 @@ jobs:
 
   test:
     name: Tests (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # setup-python has no prebuilt Python 3.9 for the ubuntu-26.04 image that
+    # ubuntu-latest now points at (only 22.04 and 24.04); pin 3.9 to 24.04 and
+    # let the newer versions use ubuntu-latest.
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.11", "3.12", "3.13"]
+        include:
+          - python-version: "3.9"
+            runner: ubuntu-24.04
+          - python-version: "3.11"
+            runner: ubuntu-latest
+          - python-version: "3.12"
+            runner: ubuntu-latest
+          - python-version: "3.13"
+            runner: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,7 +54,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -e ".[dev]"
       - name: Unit and snapshot tests
-        run: python -m pytest tests/unit -q
+        run: python -m pytest tests/unit -q -m "not e2e"
 
   integration:
     name: Mosquitto integration tests

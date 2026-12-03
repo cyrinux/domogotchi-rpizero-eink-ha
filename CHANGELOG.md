@@ -8,6 +8,10 @@ semantic versioning.
 
 ### Fixed
 
+- CI: the GitHub Python 3.9 job failed on the new `ubuntu-latest` (26.04),
+  which has no setup-python build for 3.9; it now pins `ubuntu-24.04`. The
+  version test no longer imports `tomllib` unconditionally (`tomli` fallback),
+  so the 3.9 suite passes again.
 - First boot no longer aborts on the undefined `APP_USER` under `set -u`
   (`scripts/image-firstboot.sh`), which left `systemd.run=` in `cmdline.txt`
   forever and prevented the service from ever starting. A guard now fails

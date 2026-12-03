@@ -54,7 +54,9 @@ Port of the GitHub workflow:
   `docker/base/build-rootfs.sh`, `scripts/domogotchi-update`) on
   `python:3.12-bookworm`;
 - **test**: unit and snapshot tests on the Python 3.9 / 3.11 / 3.12 / 3.13
-  container images (one job per version instead of setup-python);
+  container images (one job per version instead of setup-python). GitHub runs
+  the same matrix, but pins Python 3.9 to `ubuntu-24.04`: `ubuntu-latest` is
+  now 26.04, for which setup-python ships no Python 3.9 build;
 - **integration**: Mosquitto from distro packages (no sudo);
 - **simulator-smoke**: validate, render and preview;
 - **build**: sdist/wheel, the release wheel stamped with `git describe`, and an
@@ -107,6 +109,19 @@ On `v*` tags and manual dispatch:
    verify with `mdir`/`mtype` that the boot partition has no credentials.
 5. Devices running `domogotchi-update` pull within a day (or `sudo
    domogotchi-update` immediately); devices on `:previous` rollbacks are safe.
+
+## Python 3.9
+
+Python 3.9 reached end of life in October 2025, but it is still the version
+Raspberry Pi OS **Bullseye** ships, so the project keeps supporting it:
+
+- GitHub's `ubuntu-latest` (26.04) has no setup-python build for 3.9, so that
+  matrix entry pins `ubuntu-24.04`. `tests/unit/test_github_workflows.py`
+  checks the pin against GitHub's published versions manifest.
+- Tests run on 3.9 in CI; `tomllib` is 3.11+, so the version test falls back
+  to `tomli` (declared in the `dev` extra for Python < 3.11).
+- If 3.9 support is dropped later, update `requires-python`, the classifiers,
+  the CI matrices and the docs together, and note it in `CHANGELOG.md`.
 
 ## Known gaps (runner capabilities are unknown here)
 

@@ -41,6 +41,8 @@ dev = [
   "pytest-timeout>=2.2",
   "ruff>=0.9",
   "Jinja2>=3.1",
+  # tomllib is 3.11+; tests fall back to tomli on 3.9/3.10.
+  "tomli>=2; python_version < '3.11'",
 ]
 docs = []
 all = [

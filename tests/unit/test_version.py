@@ -8,7 +8,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import tomllib
+
+try:  # Python 3.11+
+    import tomllib
+except ModuleNotFoundError:  # Python 3.9/3.10 (the project supports >=3.9)
+    import tomli as tomllib
 
 from domogotchi import __version__
 from domogotchi.cli import main
