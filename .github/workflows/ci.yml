@@ -70,21 +70,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mosquitto
           python -m pip install -e ".[dev]"
-      - name: Diagnose the Mosquitto environment
-        run: |
-          set -x
-          echo "=== config in /etc/mosquitto/conf.d (allowed by the profile):"
-          printf 'listener 18841 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' | sudo tee /etc/mosquitto/conf.d/ci-diag.conf >/dev/null
-          sudo chmod 644 /etc/mosquitto/conf.d/ci-diag.conf
-          timeout 2 mosquitto -c /etc/mosquitto/conf.d/ci-diag.conf 2>&1 | head -4 || true
-          echo "=== with password_file in conf.d:"
-          printf 'pet:$7$101$abc' | sudo tee /etc/mosquitto/conf.d/ci-passwords >/dev/null
-          sudo chmod 644 /etc/mosquitto/conf.d/ci-passwords
-          printf 'listener 18842 127.0.0.1\nallow_anonymous false\npassword_file /etc/mosquitto/conf.d/ci-passwords\n' | sudo tee /etc/mosquitto/conf.d/ci-auth.conf >/dev/null
-          sudo chmod 644 /etc/mosquitto/conf.d/ci-auth.conf
-          timeout 2 mosquitto -c /etc/mosquitto/conf.d/ci-auth.conf 2>&1 | head -4 || true
-          sudo rm -f /etc/mosquitto/conf.d/ci-diag.conf /etc/mosquitto/conf.d/ci-passwords /etc/mosquitto/conf.d/ci-auth.conf
-
       - name: Run integration tests
         run: python -m pytest tests/integration -q
 

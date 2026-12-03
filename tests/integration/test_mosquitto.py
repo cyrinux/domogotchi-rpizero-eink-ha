@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import time
+import uuid
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -42,18 +43,17 @@ def broker(tmp_path_factory):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
                 "persistence false",
-                "log_dest stdout",  # see _make_readable(): no writable path needed
+                # stdout: no writable log path is allowed under AppArmor
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = start_broker(config, port)
+    staged = [stage_broker_file(config)]
+    process = start_broker(staged[0], port, staged=staged)
     yield port
-    process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
+    stop_broker(process)
+    cleanup_broker_files(staged)
 
 
 def _free_port() -> int:
@@ -161,28 +161,73 @@ def _wait_port(port: int, timeout: float, process=None) -> None:
     )
 
 
-def _make_readable(path) -> None:
-    """Let the broker read its own files whatever user it ends up as.
+# Ubuntu 24.04+ ships an AppArmor profile that confines /usr/sbin/mosquitto and
+# only lets it read config files from /etc/mosquitto/* and
+# /etc/mosquitto/conf.d/**. A config anywhere else (pytest's tmp dir, /tmp,
+# $HOME) is denied with "Unable to open config file", whatever its permissions
+# (proven on the GitHub runner with strace). Test brokers therefore stage
+# their files in conf.d when the profile is active.
+APPARMOR_CONF_DIR = Path("/etc/mosquitto/conf.d")
+_APPA_MOR_CONF_SKIP = pytest.mark.skipif(
+    not Path("/etc/apparmor.d/mosquitto").is_file(),
+    reason="no AppArmor profile confines mosquitto; tmp dirs are fine",
+)
 
-    Ubuntu's mosquitto package drops privileges to the "mosquitto" user (it
-    serves as a system daemon, so the drop also happens for non-root callers).
-    pytest's tmp_path is mode 0700, so the broker then hits EACCES on its own
-    config file — the GitHub Actions failure. Granting o+rX is harmless here:
-    the files hold no secrets beyond throwaway test credentials.
+
+def _apparmor_confined() -> bool:
+    return Path("/etc/apparmor.d/mosquitto").is_file()
+
+
+def _sudo(args: list[str]) -> None:
+    subprocess.run(["sudo", *args], check=True, stdin=subprocess.DEVNULL)
+
+
+def stage_broker_file(path: Path) -> Path:
+    """Return a path the broker is allowed to read.
+
+    Without an AppArmor profile the file stays where it is. With one, it is
+    copied (via sudo) to a unique name under /etc/mosquitto/conf.d and the
+    staged copy is returned; the caller removes it when done.
     """
-    path = Path(path)
-    for parent in reversed(path.parents):
+    if not _apparmor_confined():
+        return path
+    staged = APPARMOR_CONF_DIR / f"domogotchi-test-{uuid.uuid4().hex[:12]}{path.suffix}"
+    _sudo(["cp", str(path), str(staged)])
+    _sudo(["chmod", "644", str(staged)])
+    return staged
+
+
+def stop_broker(process) -> None:
+    """Terminate the broker and remove any files staged for it."""
+    if process is None:
+        return
+    if process.poll() is None:
+        process.terminate()
         try:
-            parent.chmod(parent.stat().st_mode | 0o001)
-        except OSError:
-            continue
-    with contextlib.suppress(OSError):
-        path.chmod(path.stat().st_mode | 0o004)
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    # Drain stderr so the pipe never fills.
+    with contextlib.suppress(OSError, ValueError):
+        if process.stderr is not None:
+            process.stderr.read()
+    cleanup_broker_files(getattr(process, "_domogotchi_staged", []))
 
 
-def start_broker(config_file, port: int, timeout: float = 5.0):
-    """Start mosquitto with the given config and wait for its listener."""
-    _make_readable(config_file)
+def cleanup_broker_files(staged: list[Path]) -> None:
+    for path in staged:
+        if _apparmor_confined() and APPARMOR_CONF_DIR in path.parents:
+            subprocess.run(["sudo", "rm", "-f", str(path)], check=False, stdin=subprocess.DEVNULL)
+
+
+def start_broker(config_file, port: int, timeout: float = 5.0, staged=()):
+    """Start mosquitto with the given config and wait for its listener.
+
+    ``staged`` lists paths already copied by :func:`stage_broker_file` (for
+    example a password file referenced from the config) so they can be removed
+    by :func:`cleanup_broker_files`.
+    """
     process = subprocess.Popen(
         [MOSQUITTO, "-c", str(config_file)],
         stdout=subprocess.DEVNULL,
@@ -191,6 +236,18 @@ def start_broker(config_file, port: int, timeout: float = 5.0):
     )
     _wait_port(port, timeout, process=process)
     return process
+
+
+@contextlib.contextmanager
+def broker_for(config_file: Path, port: int, *, extra_files=()):
+    """Start a broker whose files are readable under AppArmor; clean up after."""
+    staged = [stage_broker_file(path) for path in (config_file, *extra_files)]
+    process = start_broker(staged[0], port, staged=staged)
+    try:
+        yield process
+    finally:
+        stop_broker(process)
+        cleanup_broker_files(staged)
 
 
 def _wait_until(predicate, timeout=8.0) -> bool:
@@ -442,19 +499,21 @@ def test_two_devices_have_distinct_discovery_topics(broker, tmp_path, clock):
 
 
 def _start_broker(directory, port):
-    config = directory / "mosquitto.conf"
+    config = directory / f"mosquitto-{uuid.uuid4().hex[:8]}.conf"
     config.write_text(
         "\n".join(
             [
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
                 "persistence false",
-                "log_dest stdout",  # see _make_readable(): no writable path needed
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = start_broker(config, port)
+    staged = [stage_broker_file(config)]
+    process = start_broker(staged[0], port, staged=staged)
+    process._domogotchi_staged = staged
     return process
 
 
@@ -470,8 +529,7 @@ def test_reconnects_after_broker_restart(tmp_path, clock):
     app = _make_app(config, clock)
     try:
         assert app.mqtt_connected
-        process.terminate()
-        process.wait(timeout=5)
+        stop_broker(process)
         assert _pump_until(app, lambda: not app.mqtt_connected, 10.0)
         assert app.display_mode == "offline"
 
@@ -484,11 +542,7 @@ def test_reconnects_after_broker_restart(tmp_path, clock):
         collector.stop()
     finally:
         app.stop()
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        stop_broker(process)
 
 
 def _start_tls_broker(directory, port):
@@ -518,21 +572,27 @@ def _start_tls_broker(directory, port):
         stderr=subprocess.DEVNULL,
     )
     config = directory / "mosquitto-tls.conf"
+    # Under AppArmor only /etc/mosquitto/conf.d/** is readable, so the certs
+    # must be staged next to the config; the returned cert is the staged one.
+    staged_cert = stage_broker_file(cert)
+    staged_key = stage_broker_file(key)
     config.write_text(
         "\n".join(
             [
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
-                "cafile " + str(cert),
-                "certfile " + str(cert),
-                "keyfile " + str(key),
-                "log_dest stdout",  # see _make_readable(): no writable path needed
+                "cafile " + str(staged_cert),
+                "certfile " + str(staged_cert),
+                "keyfile " + str(staged_key),
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = start_broker(config, port)
-    return process, cert, key
+    staged = [stage_broker_file(config), staged_cert, staged_key]
+    process = start_broker(staged[0], port, staged=staged)
+    process._domogotchi_staged = staged
+    return process, staged_cert, staged_key
 
 
 def test_tls_broker_connection(tmp_path, clock):
@@ -569,11 +629,7 @@ def test_tls_broker_connection(tmp_path, clock):
         publisher.loop_stop()
         publisher.disconnect()
     finally:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        stop_broker(process)
 
 
 def _wait_port6(port, timeout=5.0):
@@ -599,18 +655,19 @@ def test_ipv6_broker_connection(tmp_path, clock):
             [
                 f"listener {port} ::1",
                 "allow_anonymous true",
-                "log_dest stdout",  # see _make_readable(): no writable path needed
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    _make_readable(config_file)
+    staged = [stage_broker_file(config_file)]
     process = subprocess.Popen(
-        [MOSQUITTO, "-c", str(config_file)],
+        [MOSQUITTO, "-c", str(staged[0])],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
     )
+    process._domogotchi_staged = staged
     if not _wait_port6(port):
         process.terminate()
         try:
@@ -618,6 +675,7 @@ def test_ipv6_broker_connection(tmp_path, clock):
         except subprocess.TimeoutExpired:
             process.kill()
             rest = b""
+        cleanup_broker_files(staged)
         detail = (rest or b"").decode("utf-8", "replace").strip()
         pytest.skip(f"IPv6 loopback is unavailable on this host: {detail or 'no listener'}")
     try:
@@ -641,11 +699,7 @@ def test_ipv6_broker_connection(tmp_path, clock):
         publisher.loop_stop()
         publisher.disconnect()
     finally:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        stop_broker(process)
 
 
 def test_authenticated_broker(tmp_path, clock):
@@ -661,19 +715,22 @@ def test_authenticated_broker(tmp_path, clock):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    staged_password = stage_broker_file(password_file)
     config_file = directory / "mosquitto-auth.conf"
     config_file.write_text(
         "\n".join(
             [
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous false",
-                "password_file " + str(password_file),
-                "log_dest stdout",  # see _make_readable(): no writable path needed
+                "password_file " + str(staged_password),
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = start_broker(config_file, port)
+    staged_config = stage_broker_file(config_file)
+    process = start_broker(staged_config, port)
+    process._domogotchi_staged = [staged_config, staged_password]
     try:
         config = _config(port, tmp_path, mode="direct", device_id="auth-pet")
         config = replace(
@@ -696,11 +753,7 @@ def test_authenticated_broker(tmp_path, clock):
         publisher.loop_stop()
         publisher.disconnect()
     finally:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        stop_broker(process)
 
 
 def test_last_will_and_testament(broker, tmp_path):

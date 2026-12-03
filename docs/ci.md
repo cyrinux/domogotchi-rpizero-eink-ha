@@ -147,24 +147,40 @@ images get development versions.
 
 ## Mosquitto integration tests
 
-GitHub's `ubuntu-latest` (26.04) runs jobs **as root**. Mosquitto drops
-privileges to the `mosquitto` user when it starts as root, so a broker whose
-config says `log_dest file /tmp/pytest-…/mosquitto.log` cannot open that file
-(owned by root, mode 0700) and exits before listening — which looked like a
-5-second timeout in every integration test. The tests now log to stdout
-(`log_dest stdout`), so no writable path is needed.
+GitHub's `ubuntu-latest` (Ubuntu 26.04) ships an **AppArmor profile** at
+`/etc/apparmor.d/mosquitto` that confines `/usr/sbin/mosquitto`:
 
-strace on the runner showed the second cause: `openat(".../m.conf", O_RDONLY) =
--EACCES` for a file owned by the same user — Ubuntu's mosquitto package drops
-privileges to the `mosquitto` account (it is a system daemon), so pytest's
-mode-0700 `tmp_path` is unreadable to it. The integration tests now widen the
-mode of the tmp tree and the config to `o+rX` before starting a broker
-(`_make_readable()`); the files contain only throwaway test credentials.
+```text
+profile mosquitto /usr/sbin/mosquitto {
+  file @{etc_ro}/mosquitto/* r,          # flat: no subdirectories
+  file @{etc_ro}/mosquitto/conf.d/ r,
+  file @{etc_ro}/mosquitto/conf.d/** r,
+  file @{etc_ro}/mosquitto/ca_certificates/** r,
+  file @{etc_ro}/mosquitto/certs/** r,
+  file /var/lib/mosquitto/mosquitto.db rwk,
+  file /var/log/mosquitto/mosquitto.log w,
+}
+```
+
+A config anywhere else — pytest's `tmp_path`, `/tmp`, `$HOME`, `/var/tmp`, or
+even `/etc/mosquitto/diag/` (a subdirectory, which `*` does not match) — is
+denied. The broker exits with `Error: Unable to open config file …`, which
+every test then reported as "did not listen". This was proven from the run
+logs: identical 0777 files failed in all those locations, `strace` showed
+`openat(..., O_RDONLY) = -1 EACCES` for files owned by the same user, and a
+config in `/etc/mosquitto/conf.d/` started mosquitto 2.0.22 normally.
+
+The integration tests therefore stage every broker file (config, password
+file, TLS cert/key) into `/etc/mosquitto/conf.d/` with a unique
+`domogotchi-test-*` name via `sudo`, when the profile is present, and remove
+it in `stop_broker()`. Without the profile (a local desktop, the Forgejo test
+container) the files stay in pytest's tmp dir, so local runs are unchanged.
 
 The broker helpers also fail fast with mosquitto's own stderr and exit status
-when the broker exits early, and refuse a listener that belongs to another
-process (a stale broker from a previous test would otherwise "start" while it
-actually died with "Address already in use").
+when it exits early, and refuse a listener that belongs to another process (a
+stale broker from a previous test would otherwise "start" while it actually
+died with "Address already in use"). Brokers log to stdout, because
+`/var/log/mosquitto` is the only writable log destination the profile allows.
 
 ## Known gaps (runner capabilities are unknown here)
 

@@ -92,24 +92,19 @@ def test_wait_does_not_accept_a_foreign_listener(tmp_path):
         first.wait(timeout=5)
 
 
-def test_make_readable_opens_the_path_to_other_users(tmp_path):
-    """Ubuntu's mosquitto drops privileges, so 0700 test dirs become EACCES.
+def test_brokers_stage_configs_where_apparmor_allows():
+    """Ubuntu confines mosquitto to /etc/mosquitto/* and conf.d/**.
 
-    CI showed `openat(".../m.conf", O_RDONLY) = -1 EACCES` even though the
-    broker ran as the same user: the tmp tree was mode 0700 and the process
-    had dropped to the "mosquitto" account. start_broker() widens the mode.
+    strace on the GitHub runner showed EACCES for configs owned by the same
+    user in /tmp, $HOME and /var/tmp; a config in /etc/mosquitto/conf.d
+    starts the broker normally. The integration tests must stage their files
+    there when the profile is active.
     """
-    mosquitto_mod = pytest.importorskip("test_mosquitto")
-    directory = tmp_path / "a" / "b"
-    directory.mkdir(parents=True)
-    for path in (tmp_path, tmp_path / "a", directory):
-        path.chmod(0o700)
-    config = directory / "mosquitto.conf"
-    config.write_text("listener 0 127.0.0.1\n", encoding="utf-8")
-    config.chmod(0o600)
-
-    mosquitto_mod._make_readable(config)
-
-    for path in (tmp_path, tmp_path / "a", directory):
-        assert path.stat().st_mode & 0o001, f"{path} must be traversable"
-    assert config.stat().st_mode & 0o004, "config must be readable"
+    text = (ROOT / "tests" / "integration" / "test_mosquitto.py").read_text(encoding="utf-8")
+    assert 'APPARMOR_CONF_DIR = Path("/etc/mosquitto/conf.d")' in text
+    assert "def stage_broker_file(" in text
+    assert "def stop_broker(" in text
+    assert "def cleanup_broker_files(" in text
+    # Every broker start goes through the staging helper.
+    assert "_make_readable" not in text
+    assert text.count("stage_broker_file(") >= 4

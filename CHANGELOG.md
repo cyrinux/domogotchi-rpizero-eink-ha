@@ -11,10 +11,11 @@ semantic versioning.
 - CI: `docker/base/build-rootfs.sh` was committed without the executable bit,
   so the base-image job failed with "Permission denied"; scripts are now
   executable in git and a test checks it.
-- CI: the Mosquitto integration tests hit `EACCES` opening their config from
-  pytest's mode-0700 tmp dir, because Ubuntu's mosquitto drops privileges to
-  the `mosquitto` account. Test brokers now widen the tmp tree and config mode
-  to `o+rX` before starting.
+- CI: the Mosquitto integration tests failed on Ubuntu 26.04 because its
+  AppArmor profile confines mosquitto to `/etc/mosquitto/{*,conf.d/**,certs}`;
+  configs in pytest's tmp dir, `/tmp`, `$HOME` or `/etc/mosquitto/<subdir>` are
+  denied. Test brokers now stage their files into `/etc/mosquitto/conf.d/`
+  under unique names when the profile is present, and clean them up.
 - CI: the container workflow failed with `project.version must be pep440`
   because the repository has no tags and CI passed a bare commit SHA to
   `build-release-wheel.sh`. The script now normalises every `git describe`
