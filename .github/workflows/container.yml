@@ -171,6 +171,19 @@ jobs:
           ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || true
           sudo update-binfmts --display qemu-arm | head -8 || true
 
+      - name: Diagnose apt keyrings inside mmdebstrap
+        run: |
+          set -x
+          # Reproduce mmdebstrap's own apt config with a setup hook that prints
+          # what apt will see, then abort.
+          d="$(mktemp -d)"
+          sudo mmdebstrap --variant=minbase --architectures=armhf \
+            --setup-hook='set -x; ls -la "$1/etc/apt/"; cat "$1/etc/apt/trusted.gpg.d/"* 2>/dev/null | head -2; env | grep -i apt' \
+            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -40 || true
+          echo "=== mmdebstrap version: $(mmdebstrap --version 2>&1)"
+          echo "=== apt version: $(apt-get --version | head -1)"
+          sudo rm -rf "$d"
+
       - name: Build the Raspbian trixie rootfs
         run: |
           sudo ./docker/base/build-rootfs.sh --output "$RUNNER_TEMP/domogotchi-base.tar"
