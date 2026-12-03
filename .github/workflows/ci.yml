@@ -76,23 +76,26 @@ jobs:
           id
           umask
           mosquitto --version
-          ls -l /usr/sbin/mosquitto
-          ls -ld /tmp
-          echo "--- AppArmor:"
-          aa-status 2>&1 | head -20 || true
-          cat /sys/module/apparmor/parameters/enabled 2>/dev/null || true
-          ls -l /etc/apparmor.d/usr.sbin.mosquitto 2>&1 || true
-          echo "--- minimal broker in a pytest-like tmp dir:"
-          mkdir -p "/tmp/pytest-of-$(id -un)"
-          d="$(mktemp -d "/tmp/pytest-of-$(id -un)/pytest-diag0.XXXXXX")"
-          stat -c '%A %U %a' "$d"
-          printf 'listener 18832 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > "$d/m.conf"
-          timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 || true
-          echo "--- broker started the way the tests do (cwd=repo, config in $d):"
-          ( cd "$GITHUB_WORKSPACE" && timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 ) || true
-          echo "--- strace open of the config (if available):"
-          strace -f -e trace=openat -o /tmp/mosq.strace timeout 2 mosquitto -c "$d/m.conf" >/dev/null 2>&1 || true
-          grep -i "m.conf" /tmp/mosq.strace 2>/dev/null | head -5 || echo "no strace"
+          getent passwd mosquitto || echo "no mosquitto user"
+          echo "--- file modes mosquitto needs:"
+          d="$(mktemp -d /tmp/mosq-diag.XXXXXX)"
+          printf 'listener 18834 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > "$d/m.conf"
+          stat -c '%A %U %a %n' "$d" "$d/m.conf"
+          echo "--- as-is (dir 700, file 644):"
+          timeout 2 mosquitto -c "$d/m.conf" 2>&1 | head -3 || true
+          echo "--- dir 755:"
+          chmod 755 "$d"
+          timeout 2 mosquitto -c "$d/m.conf" 2>&1 | head -3 || true
+          echo "--- dir 755 + file 666:"
+          chmod 666 "$d/m.conf"
+          timeout 2 mosquitto -c "$d/m.conf" 2>&1 | head -3 || true
+          echo "--- dir 777 + file 777:"
+          chmod 777 "$d" "$d/m.conf"
+          timeout 2 mosquitto -c "$d/m.conf" 2>&1 | head -3 || true
+          echo "--- what user does the broker run as?"
+          timeout 2 mosquitto -c "$d/m.conf" 2>&1 | head -2 || true
+          ( timeout 2 mosquitto -c "$d/m.conf" & sleep 0.3; ps -o user=,args= -C mosquitto 2>/dev/null | head -2 ) || true
+          rm -rf "$d"
 
       - name: Run integration tests
         run: python -m pytest tests/integration -q
