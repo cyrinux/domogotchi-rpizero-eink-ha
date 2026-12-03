@@ -80,6 +80,9 @@ def test_container_workflow_registers_binfmt_and_pushes_to_the_registry():
     data = load("container.yml")
     assert triggers(data) == ["push", "workflow_dispatch", "schedule"]
     assert "base" in data["jobs"]  # monthly/manual base image job
+    inputs = data.get("on", data.get(True))["workflow_dispatch"]["inputs"]
+    assert inputs["build_base"]["type"] == "boolean"
+    assert "inputs.build_base == true" in text
 
 
 def test_image_workflow_builds_generic_attaches_release_and_checks_secrets():
@@ -88,10 +91,9 @@ def test_image_workflow_builds_generic_attaches_release_and_checks_secrets():
     assert "--generic" in text or "build-image.sh" in text  # generic is the default
     assert "--xz" in text
     assert "sha256sum domogotchi-generic.img.xz" in text
-    assert "PROVISIONED" in text.upper()
-    assert "USERCONF" in text
-    # The stock RPi OS network-config must not be mistaken for credentials.
-    assert "access-points" in text
+    # Credential and payload checks live in one tested script shared by both
+    # forges (see test_generic_image_checker_*).
+    assert "scripts/check-generic-image.py" in text
     data = load("image.yml")
     upload = [step for step in steps(data) if "upload-artifact" in step.get("uses", "")]
     assert upload
@@ -108,3 +110,82 @@ def test_image_workflow_runs_on_tags_and_dispatch():
 
 def test_github_ci_is_kept_while_github_is_a_remote():
     assert (ROOT / ".github" / "workflows" / "ci.yml").is_file()
+
+
+# ---------------------------------------------------------------------------
+# GitHub mirrors of the container and SD image workflows
+# ---------------------------------------------------------------------------
+
+
+GH = ROOT / ".github" / "workflows"
+
+
+def gh_load(name: str) -> dict:
+    return yaml.safe_load((GH / name).read_text(encoding="utf-8"))
+
+
+def gh_steps(data: dict) -> list[dict]:
+    return [step for job in data["jobs"].values() for step in job.get("steps", [])]
+
+
+def test_github_container_workflow_mirrors_forgejo():
+    data = gh_load("container.yml")
+    text = (GH / "container.yml").read_text(encoding="utf-8")
+    uses = " ".join(step.get("uses", "") for step in gh_steps(data))
+    for action in (
+        "docker/setup-qemu-action",
+        "docker/setup-buildx-action",
+        "docker/login-action",
+        "docker/metadata-action",
+        "docker/build-push-action",
+    ):
+        assert action in uses, action
+    assert "platforms: arm/v6" in text
+    assert "platforms: linux/arm/v6" in text
+    assert "ghcr.io" in text
+    assert "permissions:" in text and "packages: write" in text
+    # Builds the stamped release wheel like the Forgejo workflow.
+    assert "build-release-wheel.sh" in text
+    assert "VERSION=${{ env.IMAGE_VERSION }}" in text
+    # Smoke test under qemu.
+    for command in ("version", "validate-config", "render"):
+        assert command in text, command
+    # Monthly base rebuild, plus a manual build_base=true dispatch.
+    assert triggers(data) == ["push", "workflow_dispatch", "schedule"]
+    assert "base" in data["jobs"]
+    inputs = data.get("on", data.get(True))["workflow_dispatch"]["inputs"]
+    assert inputs["build_base"]["type"] == "boolean"
+    assert "inputs.build_base == true" in text
+
+
+def test_github_sd_image_workflow_mirrors_forgejo():
+    data = gh_load("image.yml")
+    text = (GH / "image.yml").read_text(encoding="utf-8")
+    assert triggers(data) == ["push", "workflow_dispatch"]
+    assert "--container-image domogotchi-image.tar.gz" in text
+    assert "--xz" in text
+    assert "sha256sum domogotchi-generic.img.xz" in text
+    assert "actions/upload-artifact@v4" in text
+    assert "softprops/action-gh-release" in text
+    # Both forges use the shared, tested credential checker.
+    assert "scripts/check-generic-image.py" in text
+    assert "scripts/check-generic-image.py" in (WF / "image.yml").read_text(encoding="utf-8")
+
+
+def test_pushed_images_are_pulled_back_before_smoke_tests():
+    """buildx with --push leaves the image in the builder cache, not docker."""
+    for path in (WF / "container.yml", GH / "container.yml"):
+        text = path.read_text(encoding="utf-8")
+        push = text.index("--push")
+        assert text.find("docker pull --platform linux/arm/v6", push) > push, path
+
+
+def test_github_image_names_are_lowercased():
+    for name in ("container.yml", "image.yml"):
+        text = (GH / name).read_text(encoding="utf-8")
+        assert "tr '[:upper:]' '[:lower:]'" in text
+
+    # No hard-coded repository or registry path.
+    for name in ("container.yml", "image.yml"):
+        text = (GH / name).read_text(encoding="utf-8")
+        assert "cyrinux" not in text.lower()

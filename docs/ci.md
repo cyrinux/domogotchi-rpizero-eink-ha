@@ -1,8 +1,28 @@
-# Continuous integration (Forgejo Actions)
+# Continuous integration
 
-The project builds and tests on [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/)
-from `.forgejo/workflows/`. GitHub Actions (`.github/workflows/ci.yml`) is kept
-only while GitHub is still a remote.
+The project builds and tests on two forges, with equivalent workflows:
+
+| | Forgejo Actions | GitHub Actions |
+| --- | --- | --- |
+| Directory | `.forgejo/workflows/` | `.github/workflows/` |
+| CI | `ci.yml` | `ci.yml` |
+| Container image | `container.yml` → `{server}/{owner}/{repo}` | `container.yml` → `ghcr.io/{owner}/{repo}` |
+| Base image | `container.yml` `base` job → `{server}/{owner}/{repo}-base` | `container.yml` `base` job → `ghcr.io/{owner}/{repo}-base` |
+| SD image | `image.yml` | `image.yml` |
+| Release assets | `actions/forgejo-release` | `softprops/action-gh-release` |
+| Credential check | `scripts/check-generic-image.py` | `scripts/check-generic-image.py` |
+
+Both forges build the same ARMv6 image from the same `docker/Dockerfile` and
+the same generic SD image, and both verify the boot partition with the shared
+checker before publishing.
+
+**First run:** the container workflow pulls a monthly base image that does not
+exist until the `base` job has run once. Start it manually — Forgejo: run
+`container.yml` with `build_base=true`; GitHub: Actions → *Container image* →
+*Run workflow* with `build_base` checked. Monthly schedules rebuild it after
+that.
+
+## Forgejo Actions
 
 ## Runner requirements
 

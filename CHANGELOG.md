@@ -35,6 +35,10 @@ semantic versioning.
   monthly base-image rebuild) and `image.yml` (generic `.img.xz`, artifact and
   release attachment, credential check of the boot partition).
 - `docs/ci.md`: runner requirements, workflow descriptions, release checklist.
+- GitHub Actions mirrors of the container and SD image workflows
+  (`.github/workflows/container.yml` → `ghcr.io`, `.github/workflows/image.yml`
+  → artifact plus GitHub release); the Forgejo and GitHub workflows share one
+  credential checker, `scripts/check-generic-image.py`.
 
 - `scripts/build-image.sh --generic` (now the default) builds a credential-free
   image: no Wi-Fi/MQTT/login prompts, never a generated password, and the

@@ -168,6 +168,7 @@ Kept here so this document stays a truthful record of the work, not of the origi
 | 3 payload excludes | `.venv*`, `.uv-python`, `build`, `dist`, `.serena` | Done in both the image builder and the native installer. |
 | 3 provision script | `provision-image.sh` | Done, rootless, with `mdir`/`mtype` verification and no secret ever printed. |
 | 4 Forgejo | `ci.yml`, `container.yml`, `image.yml` | Done. Actions are fully qualified `https://data.forgejo.org/...@tag`; artifacts use `forgejo/upload-artifact@v4`, releases `actions/forgejo-release@v2.13.4`. Registry host derived from `FORGEJO_SERVER_URL`. |
+| 4 GitHub | same artifacts on GitHub | Added at the user's request: `.github/workflows/container.yml` (ghcr.io, qemu via `docker/setup-qemu-action`, metadata/buildx/login actions) and `.github/workflows/image.yml` (artifact + `softprops/action-gh-release`). The credential/payload check moved to the shared `scripts/check-generic-image.py` used by both forges. |
 | 4 remote | add the Forgejo remote | **Not done** (the remote URL is not known here); GitHub stays a remote and `.github/workflows/ci.yml` is kept. |
 
 ### Verification performed here

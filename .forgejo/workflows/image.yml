@@ -65,58 +65,7 @@ jobs:
           sha256sum domogotchi-generic.img.xz > domogotchi-generic.img.xz.sha256
 
       - name: Check the boot partition contains no credentials
-        run: |
-          python3 - <<'PY'
-          import json, subprocess, sys
-          from pathlib import Path
-
-          image = Path("domogotchi-generic.img")
-          table = json.loads(subprocess.check_output(["sfdisk", "-J", str(image)]))["partitiontable"]
-          boot = table["partitions"][0]
-          Path("boot.img").write_bytes(
-              subprocess.check_output(
-                  ["dd", f"if={image}", "bs=512", f"skip={boot['start']}",
-                   f"count={boot['size']}", "status=none"]
-              )
-          )
-          listing = subprocess.run(["mdir", "-i", "boot.img", "::/"], capture_output=True, text=True, check=True).stdout.upper()
-
-          def has(name: str) -> bool:
-              return any(name in line for line in listing.splitlines())
-
-          # Files that only exist on a provisioned image.
-          for secret in ("USERCONF", " WPA_SUPP", "DOMOGOTCHI-PROVISION.ENV",
-                         "DOMOGOTCHI-PROVISION.YAML", "DOMOGOTCHI-SECRETS.ENV",
-                         "PROVISIONED"):
-              if has(secret):
-                  sys.exit(f"generic image contains a credential file: {secret}")
-          # mdir shows 8.3-truncated names (DOMOGO~1.SH) for long FAT names;
-          # matching the "DOMOGO" prefix is enough to spot the firstboot hook,
-          # image tarball and host bundle directory.
-          # Long FAT names are truncated to DOMOGO~N by mdir, so check content
-          # rather than names: the hook must mention systemd.run, the host
-          # bundle must carry install.sh, and a payload must exist.
-          hook = subprocess.run(["mtype", "-i", "boot.img", "::/domogotchi-firstboot.sh"],
-                                capture_output=True, text=True, check=False).stdout
-          if "systemd.run" not in hook:
-              sys.exit("generic image is missing the firstboot hook")
-          host = subprocess.run(["mtype", "-i", "boot.img", "::/domogotchi-host/scripts/install.sh"],
-                                capture_output=True, text=True, check=False).stdout
-          if "--docker) MODE=docker" not in host:
-              sys.exit("generic image is missing the host bundle (install.sh)")
-          if not any("DOMOGO" in line and "GZ" in line for line in listing.splitlines()):
-              sys.exit("generic image is missing the container tarball or source payload")
-          # Raspberry Pi OS ships a commented-out sample network-config; a
-          # provisioned one is active YAML with an access point and a password.
-          if has("NETWORK-CONFIG"):
-              text = subprocess.run(["mtype", "-i", "boot.img", "::/network-config"],
-                                    capture_output=True, text=True, check=False).stdout
-              active = [line for line in text.splitlines()
-                        if line.strip() and not line.lstrip().startswith("#")]
-              if any("password" in line or "access-points" in line for line in active):
-                  sys.exit("generic image contains an active network-config with credentials")
-          print("boot partition: no credentials, firstboot hook and payload present")
-          PY
+        run: python3 scripts/check-generic-image.py domogotchi-generic.img
 
       - name: Upload the SD image artifact
         uses: https://data.forgejo.org/forgejo/upload-artifact@v4

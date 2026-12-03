@@ -1,0 +1,86 @@
+name: SD image
+
+# Build the generic, credential-free SD image from the published ARMv6
+# container image, upload the .img.xz as an artifact, and attach it to the
+# GitHub release on tags. Mirrors .forgejo/workflows/image.yml.
+#
+# Requires the Container image workflow to have published
+# ghcr.io/{owner}/{repo}:{tag} (or :latest for a manual run).
+#
+# GitHub's release assets are limited to 2 GB per file; the .img.xz is about
+# 600 MB, so it fits, but the artifact retention is set explicitly.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      container_tag:
+        description: Container image tag to build the SD image from
+        type: string
+        default: latest
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  sd-image:
+    name: Build generic SD image (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the image tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mtools fdisk dosfstools xz-utils openssl
+
+      - name: Pull the container image and save it
+        run: |
+          repo="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          image="${REGISTRY}/${repo}"
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${{ inputs.container_tag }}"
+          fi
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login "${REGISTRY}" --username "${{ github.actor }}" --password-stdin
+          echo "Pulling ${image}:${tag}"
+          docker pull "${image}:${tag}"
+          docker save "${image}:${tag}" | gzip -1 > domogotchi-image.tar.gz
+          ls -l domogotchi-image.tar.gz
+
+      - name: Build the generic SD image
+        run: |
+          ./scripts/build-image.sh --container-image domogotchi-image.tar.gz \
+            --output domogotchi-generic.img --xz
+          sha256sum domogotchi-generic.img.xz > domogotchi-generic.img.xz.sha256
+
+      - name: Check the boot partition contains no credentials
+        run: python3 scripts/check-generic-image.py domogotchi-generic.img
+
+      - name: Upload the SD image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: domogotchi-generic-${{ github.ref_name }}
+          path: |
+            domogotchi-generic.img.xz
+            domogotchi-generic.img.xz.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach the SD image to the GitHub release
+        if: startsWith(github.ref_name, 'v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            domogotchi-generic.img.xz
+            domogotchi-generic.img.xz.sha256
+          fail_on_unmatched_files: true

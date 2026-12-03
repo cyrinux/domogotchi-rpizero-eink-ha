@@ -25,6 +25,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      build_base:
+        description: Also rebuild the monthly Raspbian trixie base image
+        type: boolean
+        default: false
   schedule:
     # Monthly base image rebuild: first day of the month, 04:00 UTC.
     - cron: "0 4 1 * *"
@@ -85,7 +90,7 @@ jobs:
             pulled="${registry}-base:latest"
           fi
           if [ -z "$pulled" ]; then
-            echo "no domogotchi-base image in the registry; run the base-image job first" >&2
+            echo "no domogotchi-base image in the registry yet: run this workflow with build_base=true once" >&2
             exit 1
           fi
           # docker/Dockerfile expects the local name domogotchi-base:trixie.
@@ -103,6 +108,9 @@ jobs:
       - name: Smoke test the image under qemu
         run: |
           image="$(echo "${IMAGE_TAGS}" | cut -d' ' -f1)"
+          # With the docker-container driver the pushed image is not in the
+          # local store: pull it back before running it.
+          docker pull --platform linux/arm/v6 "${image}"
           docker run --rm --platform linux/arm/v6 --network none --read-only \
             -v "$PWD/examples/config.simulator.yaml:/etc/domogotchi/config.yaml:ro" \
             --entrypoint domogotchi "${image}" version
@@ -116,7 +124,7 @@ jobs:
           test -s build/smoke.png
 
   base:
-    if: github.event_name == 'schedule' || inputs.build_base == 'true' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || inputs.build_base == true
     name: Build domogotchi-base (linux/arm/v6)
     runs-on: docker
     steps:
@@ -145,5 +153,8 @@ jobs:
           docker buildx build --platform linux/arm/v6 \
             -f docker/base/Dockerfile --build-arg ROOTFS=rootfs.tar \
             -t "${registry}-base:${tag}" -t "${registry}-base:latest" --push docker/base/
+          # With the docker-container driver the image lands in the builder
+          # cache, not the local store: pull it back before running it.
+          docker pull --platform linux/arm/v6 "${registry}-base:${tag}"
           docker run --rm --platform linux/arm/v6 "${registry}-base:${tag}" \
             /usr/bin/python3 -c 'import PIL, yaml, spidev, gpiozero, paho.mqtt.client; print("base ok")'

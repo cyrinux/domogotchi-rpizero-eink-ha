@@ -157,7 +157,10 @@ docker build --platform linux/arm/v6 -t domogotchi:latest .
 docker run --rm --platform linux/arm/v6 domogotchi:latest version
 ```
 
-CI (Forgejo Actions) does the same steps; see `.forgejo/workflows/`.
+CI does the same steps on Forgejo Actions (`.forgejo/workflows/`) and GitHub
+Actions (`.github/workflows/`); see [CI](ci.md). The image is published to the
+Forgejo container registry as `{server}/{owner}/{repo}` and to `ghcr.io` as
+`ghcr.io/{owner}/{repo}`.
 
 ## Limits
 
