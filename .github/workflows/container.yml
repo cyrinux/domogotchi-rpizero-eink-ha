@@ -175,12 +175,13 @@ jobs:
         run: |
           set -x
           d="$(mktemp -d)"
-          # After copy-in, run apt ourselves with mmdebstrap's config and see
-          # whether the key in the chroot's trusted.gpg.d is actually used.
+          cp docker/base/raspbian-archive-keyring.gpg "$d/key.gpg"
+          chmod 644 "$d/key.gpg"
           sudo mmdebstrap --variant=minbase --architectures=armhf \
-            --setup-hook='ls -la "$1/etc/apt/trusted.gpg.d/"; file "$1/etc/apt/trusted.gpg.d/"*; echo "=== apt-config dump:"; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-config dump | grep -i "Dir::Etc::Trusted"' \
-            --setup-hook='set -x; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-get update 2>&1 | tail -5; exit 1' \
-            trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -40 || true
+            --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
+            --setup-hook="copy-in $d/key.gpg /etc/apt/trusted.gpg.d/" \
+            --setup-hook='set -x; ls -la "$1/etc/apt/trusted.gpg.d/"; od -An -tx1 -N4 "$1/etc/apt/trusted.gpg.d/key.gpg"; gpgv --keyring "$1/etc/apt/trusted.gpg.d/key.gpg" <(curl -sS http://raspbian.raspberrypi.com/raspbian/dists/trixie/InRelease) 2>&1 | tail -3' \
+            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -30 || true
           sudo rm -rf "$d"
 
       - name: Build the Raspbian trixie rootfs
