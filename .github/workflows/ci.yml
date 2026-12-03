@@ -83,13 +83,16 @@ jobs:
           cat /sys/module/apparmor/parameters/enabled 2>/dev/null || true
           ls -l /etc/apparmor.d/usr.sbin.mosquitto 2>&1 || true
           echo "--- minimal broker in a pytest-like tmp dir:"
-          d="$(mktemp -d /tmp/pytest-of-$(id -un)/pytest-diag0.XXXXXX)"
+          mkdir -p "/tmp/pytest-of-$(id -un)"
+          d="$(mktemp -d "/tmp/pytest-of-$(id -un)/pytest-diag0.XXXXXX")"
           stat -c '%A %U %a' "$d"
           printf 'listener 18832 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > "$d/m.conf"
           timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 || true
-          echo "--- after chmod 755 on the tmp dir:"
-          chmod 755 "$d"
-          timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 || true
+          echo "--- broker started the way the tests do (cwd=repo, config in $d):"
+          ( cd "$GITHUB_WORKSPACE" && timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 ) || true
+          echo "--- strace open of the config (if available):"
+          strace -f -e trace=openat -o /tmp/mosq.strace timeout 2 mosquitto -c "$d/m.conf" >/dev/null 2>&1 || true
+          grep -i "m.conf" /tmp/mosq.strace 2>/dev/null | head -5 || echo "no strace"
 
       - name: Run integration tests
         run: python -m pytest tests/integration -q
