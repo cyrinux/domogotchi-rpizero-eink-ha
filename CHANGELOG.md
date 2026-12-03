@@ -36,8 +36,6 @@ semantic versioning.
   release attachment, credential check of the boot partition).
 - `docs/ci.md`: runner requirements, workflow descriptions, release checklist.
 
-### Added
-
 - `scripts/build-image.sh --generic` (now the default) builds a credential-free
   image: no Wi-Fi/MQTT/login prompts, never a generated password, and the
   boot partition gets the container image tarball plus the host scripts/units
@@ -90,8 +88,6 @@ semantic versioning.
 ## [0.1.0] — 2026-01-01
 
 Initial release.
-
-### Added
 
 - Complete Python application with a single event-driven loop and testable
   clock, display backend and MQTT transport interfaces.
