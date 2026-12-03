@@ -100,6 +100,11 @@ done
 # multiple mirrors; instead the key is copied into the chroot's
 # /etc/apt/trusted.gpg.d by a setup hook, which runs before the first
 # "apt update" and stays visible to apt inside the chroot afterwards.
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/domogotchi-base.XXXXXX")"
+ROOTFS="${WORKDIR}/rootfs"
+cleanup() { rm -rf "$WORKDIR"; }
+trap cleanup EXIT
+
 MMDEBSTRAP_ARGS=()
 SETUP_HOOKS=()
 if [ -n "$RASPIAN_KEYRING" ]; then
@@ -127,11 +132,6 @@ if [ -z "$OUTPUT" ]; then
   mkdir -p "${ROOT}/docker/base"
   OUTPUT="${ROOT}/docker/base/domogotchi-base-${DATE}.tar"
 fi
-
-WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/domogotchi-base.XXXXXX")"
-ROOTFS="${WORKDIR}/rootfs"
-cleanup() { rm -rf "$WORKDIR"; }
-trap cleanup EXIT
 
 if [ "$SKIP_APT" -eq 0 ]; then
   install -d -m 0755 "$ROOTFS"

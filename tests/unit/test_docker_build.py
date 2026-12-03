@@ -184,3 +184,49 @@ def test_vendored_keys_are_binary_for_apt():
         data = (ROOT / "docker" / "base" / name).read_bytes()
         assert not data.startswith(b"-----BEGIN PGP"), f"{name} must be dearmored"
         assert data[0] & 0x80, f"{name} is not an OpenPGP packet"
+
+
+def test_base_builder_reaches_mmdebstrap_with_stub_tools(tmp_path):
+    """Run the script for real under `bash -u` with stubbed externals.
+
+    `set -u` aborts on a variable used before its assignment (this happened to
+    WORKDIR), and syntax checking cannot catch that; running it does. The
+    stubs record the mmdebstrap call so the setup hooks can be asserted.
+    """
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    calls = tmp_path / "calls"
+    for tool in ("mmdebstrap", "chroot"):
+        path = bindir / tool
+        path.write_text(
+            f'#!/bin/sh\necho "{tool} $*" >> "{calls}"\n'
+            + ("exit 0\n" if tool == "chroot" else ""),
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+    # Keep the repository layout: the script resolves ROOT relative to itself.
+    work = tmp_path / "repo"
+    base_dir = work / "docker" / "base"
+    base_dir.mkdir(parents=True)
+    for key in ("raspbian-archive-keyring.gpg", "raspberrypi-archive-keyring.gpg"):
+        (base_dir / key).write_bytes((ROOT / "docker" / "base" / key).read_bytes())
+    script = read("docker/base/build-rootfs.sh").replace(
+        'if [ "$(id -u)" -ne 0 ]; then', "if false; then"
+    )
+    patched = base_dir / "build-rootfs.sh"
+    patched.write_text(script, encoding="utf-8")
+    result = subprocess.run(
+        ["bash", "-u", str(patched), "--output", str(tmp_path / "base.tar")],
+        capture_output=True,
+        text=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"},
+        timeout=120,
+    )
+    assert "unbound variable" not in result.stderr, result.stderr[-1500:]
+    assert result.returncode == 0, result.stderr[-1500:]
+    mmdeb = calls.read_text(encoding="utf-8") if calls.exists() else ""
+    assert "--variant=minbase" in mmdeb
+    assert "--setup-hook=copy-in" in mmdeb
+    assert "raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" in mmdeb
