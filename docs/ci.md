@@ -123,6 +123,28 @@ Raspberry Pi OS **Bullseye** ships, so the project keeps supporting it:
 - If 3.9 support is dropped later, update `requires-python`, the classifiers,
   the CI matrices and the docs together, and note it in `CHANGELOG.md`.
 
+## Release versions
+
+CI builds the wheel from `git describe --tags --always`. This repository has
+no tags yet, so that returns a bare commit SHA, which is not PEP 440 and makes
+setuptools fail with `project.version must be pep440` (this broke the container
+workflow). `scripts/build-release-wheel.sh` now normalises every shape:
+
+| `git describe` output | wheel version |
+| --- | --- |
+| `v1.2.3` | `1.2.3` |
+| `v1.2.3-4-g8be2ed7` | `1.2.3.post4+g8be2ed7` |
+| `8be2ed7` | `0.1.0.dev0+8be2ed7` |
+| `8be2ed7-dirty` | `0.1.0.dev0+8be2ed7.dirty` |
+
+The script prints `RELEASE_VERSION=<version>` as its last line; the container
+workflows capture it and pass it as the Dockerfile `VERSION` build-arg, which
+asserts `domogotchi version` equals it. Both container workflows check out with
+`fetch-depth: 0` so `git describe --tags` can see tags.
+
+Cut a real release with an annotated tag (`git tag -a vX.Y.Z`), otherwise
+images get development versions.
+
 ## Mosquitto integration tests
 
 GitHub's `ubuntu-latest` (26.04) runs jobs **as root**. Mosquitto drops

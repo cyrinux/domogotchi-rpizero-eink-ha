@@ -146,7 +146,10 @@ def test_github_container_workflow_mirrors_forgejo():
     assert "permissions:" in text and "packages: write" in text
     # Builds the stamped release wheel like the Forgejo workflow.
     assert "build-release-wheel.sh" in text
-    assert "VERSION=${{ env.IMAGE_VERSION }}" in text
+    # The Dockerfile compares this against `domogotchi version`, so CI passes
+    # the normalised version printed by the wheel script, not the raw tag/SHA.
+    assert "VERSION=${{ env.RELEASE_VERSION }}" in text
+    assert "RELEASE_VERSION=" in text
     # Smoke test under qemu.
     for command in ("version", "validate-config", "render"):
         assert command in text, command
@@ -170,6 +173,14 @@ def test_github_sd_image_workflow_mirrors_forgejo():
     # Both forges use the shared, tested credential checker.
     assert "scripts/check-generic-image.py" in text
     assert "scripts/check-generic-image.py" in (WF / "image.yml").read_text(encoding="utf-8")
+
+
+def test_container_workflows_fetch_tags_for_git_describe():
+    """`git describe --tags` needs full history; a shallow clone has no tags."""
+    for path in (WF / "container.yml", GH / "container.yml"):
+        text = path.read_text(encoding="utf-8")
+        assert "fetch-depth: 0" in text, path
+        assert "git describe --tags" in text, path
 
 
 def test_pushed_images_are_pulled_back_before_smoke_tests():

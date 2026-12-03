@@ -38,21 +38,47 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if [ -z "$VERSION" ]; then
-  if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-    VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || true)"
-    # v1.2.3 -> 1.2.3; a bare SHA or a dirty tree becomes a local version.
-    case "$VERSION" in
-      v*) VERSION="${VERSION#v}" ;;
-      *) VERSION="0.1.0.dev0+g${VERSION//[^A-Za-z0-9.]/}" ;;
-    esac
-  else
-    die "no --version and not a git checkout"
+if [ -z "$VERSION" ] && ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  die "no --version and not a git checkout"
+fi
+
+# Normalise ANY input to a PEP 440 version. `--version` is often fed from
+# `git describe --tags --always`, which returns a bare commit SHA when the
+# repository has no tags yet (as this one did): "8be2ed7" is not PEP 440 and
+# setuptools rejects it. Tags ("v1.2.3" -> "1.2.3") and tag-derived versions
+# ("v1.2.3-4-g8be2ed7" -> "1.2.3.post4+g8be2ed7") are kept readable; anything
+# else becomes a 0.x development version carrying the SHA.
+raw="${VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || true)}"
+[ -n "$raw" ] || die "could not determine a version (no tags and no --version)"
+case "$raw" in
+  v*) raw="${raw#v}" ;;
+esac
+if [[ "$raw" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+  VERSION="$raw"
+elif [[ "$raw" =~ ^([0-9]+(\.[0-9]+)*)-([0-9]+)-g([0-9a-f]+)$ ]]; then
+  VERSION="${BASH_REMATCH[1]}.post${BASH_REMATCH[3]}+g${BASH_REMATCH[4]}"
+else
+  # Bare SHA (optionally "-dirty" or other decorations): keep the hex commit
+  # as the local label and flag a dirty tree, which git describe encodes.
+  sha="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed -n 's/^\([0-9a-f]\{4,\}\).*/\1/p')"
+  sha="${sha:-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 0000000)}"
+  VERSION="0.1.0.dev0+${sha}"
+  case "$raw" in
+    *dirty*) VERSION="${VERSION}.dirty" ;;
+  esac
+fi
+# Validate with Python's own PEP 440 parser when it is importable (`packaging`
+# is not guaranteed on minimal CI images); bash nested-group regexes are easy
+# to get subtly wrong, and setuptools would only reject it later.
+if "$PYTHON" -c 'import packaging.version' >/dev/null 2>&1; then
+  if ! "$PYTHON" -c 'import sys; from packaging.version import Version; Version(sys.argv[1])' \
+      "$VERSION" >/dev/null 2>&1; then
+    die "could not derive a PEP 440 version from '${raw}' (got '${VERSION}'); pass --version vX.Y.Z"
   fi
 fi
-# Normalise a leading v and reject shell-hostile values.
-VERSION="${VERSION#v}"
-[[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] || die "invalid version: ${VERSION}"
+[[ "$VERSION" =~ ^[0-9][0-9A-Za-z.+-]*$ ]] \
+  || die "invalid version characters in '${VERSION}' (derived from '${raw}')"
+log "version ${raw} -> ${VERSION}"
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/domogotchi-release.XXXXXX")"
 cleanup() { rm -rf "$WORKDIR"; }
@@ -84,3 +110,6 @@ log "wheel: ${wheel}"
 # A stable, path-independent name for Dockerfile COPY.
 cp "$wheel" "${OUT_DIR}/domogotchi-py3-none-any.whl"
 log "copied to ${OUT_DIR}/domogotchi-py3-none-any.whl"
+# Machine-readable line, printed last so CI can capture it with `tail -1`:
+# it is what the Dockerfile compares against `domogotchi version`.
+printf 'RELEASE_VERSION=%s\n' "${VERSION}"

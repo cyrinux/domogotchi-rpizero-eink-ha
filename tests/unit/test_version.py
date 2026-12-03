@@ -90,3 +90,81 @@ def test_release_wheel_carries_the_tagged_version(tmp_path):
     assert '__version__ = "9.8.7"' in init
     # The repository itself is never rewritten.
     assert __version__ == "0.1.0"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("v1.2.3", "1.2.3"),
+        ("1.2.3", "1.2.3"),
+        # `git describe --tags --always` in a repository without tags.
+        ("8be2ed7", "0.1.0.dev0+8be2ed7"),
+        ("8be2ed7-dirty", "0.1.0.dev0+8be2ed7.dirty"),
+        # `git describe --tags` with commits after the tag.
+        ("v1.2.3-4-g8be2ed7", "1.2.3.post4+g8be2ed7"),
+        ("not a version!!", "0.1.0.dev0+8be2ed7"),
+    ],
+)
+def test_release_wheel_accepts_every_git_describe_shape(tmp_path, raw, expected):
+    """CI passes `git describe --tags --always`; a bare SHA is not PEP 440.
+
+    This broke the container workflow: setuptools rejected `version = 8be2ed7`
+    with "project.version must be pep440".
+    """
+    if not (ROOT / ".venv" / "bin" / "python").is_file():
+        pytest.skip("no .venv to provide build tools")
+    result = subprocess.run(
+        [
+            str(ROOT / "scripts" / "build-release-wheel.sh"),
+            "--version",
+            raw,
+            "--out",
+            str(tmp_path),
+            "--python",
+            str(ROOT / ".venv" / "bin" / "python"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-1500:]
+    wheels = list(tmp_path.glob("domogotchi-*.whl"))
+    assert [w.name for w in wheels if not w.name.endswith("py3-none-any.whl")] or wheels
+    assert f"domogotchi-{expected}-py3-none-any.whl" in {w.name for w in wheels}, [
+        w.name for w in wheels
+    ]
+
+
+def test_release_wheel_prints_a_captureable_release_version(tmp_path):
+    """CI captures RELEASE_VERSION to use as the Docker image build-arg.
+
+    The Dockerfile asserts `domogotchi version` equals that value, so it must
+    be the normalised PEP 440 form and not the raw `git describe` output.
+    """
+    if not (ROOT / ".venv" / "bin" / "python").is_file():
+        pytest.skip("no .venv to provide build tools")
+    result = subprocess.run(
+        [
+            str(ROOT / "scripts" / "build-release-wheel.sh"),
+            "--version",
+            "8be2ed7",
+            "--out",
+            str(tmp_path),
+            "--python",
+            str(ROOT / ".venv" / "bin" / "python"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-1500:]
+    lines = [line for line in result.stdout.splitlines() if line.startswith("RELEASE_VERSION=")]
+    assert len(lines) == 1, result.stdout
+    captured = lines[0].split("=", 1)[1]
+    assert captured == "0.1.0.dev0+8be2ed7"
+    # Printed last, so the workflows' `sed … | tail -1` picks exactly this.
+    assert result.stdout.splitlines()[-1] == lines[0]

@@ -65,6 +65,9 @@ jobs:
             version="${FORGEJO_REF_NAME#v}"
             tags="${registry}:${FORGEJO_REF_NAME} ${registry}:latest"
           else
+            # Untagged push: derive a PEP 440 development version from the
+            # nearest tag (or the commit SHA); build-release-wheel.sh
+            # normalises whatever `git describe` returns.
             version="$(git describe --tags --always)"
             tags="${registry}:latest ${registry}:sha-${FORGEJO_SHA:0:12}"
           fi
@@ -73,10 +76,17 @@ jobs:
           echo "tags: ${tags}"
 
       - name: Build the release wheel
+        id: wheel
         run: |
           python3 -m pip install --upgrade pip build wheel setuptools
-          ./scripts/build-release-wheel.sh --version "${IMAGE_VERSION}" --out dist \
-            --python "$(command -v python3)"
+          # The script normalises any git-describe shape to PEP 440 and prints
+          # RELEASE_VERSION; the Dockerfile asserts that exact version.
+          out="$(./scripts/build-release-wheel.sh --version "${IMAGE_VERSION}" \
+            --out dist --python "$(command -v python3)")"
+          echo "$out"
+          release_version="$(printf '%s\n' "$out" | sed -n 's/^RELEASE_VERSION=//p' | tail -1)"
+          [ -n "$release_version" ] || { echo "no RELEASE_VERSION from the wheel build"; exit 1; }
+          echo "RELEASE_VERSION=${release_version}" >> "$GITHUB_ENV"
 
       - name: Pull the base image
         run: |
@@ -103,7 +113,7 @@ jobs:
           # shellcheck disable=SC2086
           docker buildx build --platform linux/arm/v6 $tag_args --push \
             --build-arg WHEEL=dist/domogotchi-py3-none-any.whl \
-            --build-arg VERSION="${IMAGE_VERSION}" .
+            --build-arg VERSION="${RELEASE_VERSION}" .
 
       - name: Smoke test the image under qemu
         run: |

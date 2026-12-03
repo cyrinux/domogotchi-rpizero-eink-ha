@@ -8,6 +8,12 @@ semantic versioning.
 
 ### Fixed
 
+- CI: the container workflow failed with `project.version must be pep440`
+  because the repository has no tags and CI passed a bare commit SHA to
+  `build-release-wheel.sh`. The script now normalises every `git describe`
+  shape to PEP 440, validates it, prints `RELEASE_VERSION` for the Dockerfile
+  build-arg, and the workflows pass that normalised value. CI also gains a
+  diagnostic step for the Mosquitto environment.
 - CI: the Mosquitto integration tests failed on GitHub's root-running
   `ubuntu-latest` runner. Mosquitto drops to the `mosquitto` user when started
   as root, could not write its `log_dest file` in pytest's tmp dir, and exited

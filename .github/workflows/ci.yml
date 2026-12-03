@@ -70,6 +70,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mosquitto
           python -m pip install -e ".[dev]"
+      - name: Diagnose the Mosquitto environment
+        run: |
+          set -x
+          id
+          umask
+          mosquitto --version
+          ls -l /usr/sbin/mosquitto
+          ls -ld /tmp
+          echo "--- AppArmor:"
+          aa-status 2>&1 | head -20 || true
+          cat /sys/module/apparmor/parameters/enabled 2>/dev/null || true
+          ls -l /etc/apparmor.d/usr.sbin.mosquitto 2>&1 || true
+          echo "--- minimal broker in a pytest-like tmp dir:"
+          d="$(mktemp -d /tmp/pytest-of-$(id -un)/pytest-diag0.XXXXXX)"
+          stat -c '%A %U %a' "$d"
+          printf 'listener 18832 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > "$d/m.conf"
+          timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 || true
+          echo "--- after chmod 755 on the tmp dir:"
+          chmod 755 "$d"
+          timeout 3 mosquitto -c "$d/m.conf" 2>&1 | head -10 || true
+
       - name: Run integration tests
         run: python -m pytest tests/integration -q
 
