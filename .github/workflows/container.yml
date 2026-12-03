@@ -177,11 +177,15 @@ jobs:
           d="$(mktemp -d)"
           cp docker/base/raspbian-archive-keyring.gpg "$d/key.gpg"
           chmod 644 "$d/key.gpg"
+          curl -sS -o "$d/InRelease" http://raspbian.raspberrypi.com/raspbian/dists/trixie/InRelease
+          cp "$d/InRelease" "$d/inrel"
+          chmod 644 "$d/inrel"
           sudo mmdebstrap --variant=minbase --architectures=armhf \
             --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
             --setup-hook="copy-in $d/key.gpg /etc/apt/trusted.gpg.d/" \
-            --setup-hook='set -x; ls -la "$1/etc/apt/trusted.gpg.d/"; od -An -tx1 -N4 "$1/etc/apt/trusted.gpg.d/key.gpg"; gpgv --keyring "$1/etc/apt/trusted.gpg.d/key.gpg" <(curl -sS http://raspbian.raspberrypi.com/raspbian/dists/trixie/InRelease) 2>&1 | tail -3' \
-            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -30 || true
+            --setup-hook="copy-in $d/inrel /tmp/inrel" \
+            --setup-hook='ls -la "$1/etc/apt/trusted.gpg.d/"; od -An -tx1 -N4 "$1/etc/apt/trusted.gpg.d/key.gpg"; gpgv --keyring "$1/etc/apt/trusted.gpg.d/key.gpg" /tmp/inrel 2>&1 | tail -4' \
+            --setup-hook='exit 1' trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | tail -25 || true
           sudo rm -rf "$d"
 
       - name: Build the Raspbian trixie rootfs
