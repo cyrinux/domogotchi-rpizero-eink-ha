@@ -132,8 +132,9 @@ if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
   # script asks interactively whether to replace the keyring file, and without
   # a TTY dpkg aborts, taking apt/apt-utils down with it ("Sub-process env
   # returned an error code (1)"). Never prompt, take the new file.
-  SETUP_HOOKS+=('--setup-hook=export DEBIAN_FRONTEND=noninteractive')
-  MMDEBSTRAP_ARGS+=('--dpkgopt=--force-confnew')
+  # Dpkg::Options (not --dpkgopt, which writes a dpkg.cfg.d file where
+  # --force-confnew is invalid syntax) tells dpkg to take the new conffile.
+  MMDEBSTRAP_ARGS+=("--aptopt=Dpkg::Options { \"--force-confnew\"; }")
 
   log "verifying ${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease"
   VERIFY_INRELEASE="${WORKDIR}/InRelease"
