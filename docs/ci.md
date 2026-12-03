@@ -123,6 +123,20 @@ Raspberry Pi OS **Bullseye** ships, so the project keeps supporting it:
 - If 3.9 support is dropped later, update `requires-python`, the classifiers,
   the CI matrices and the docs together, and note it in `CHANGELOG.md`.
 
+## Mosquitto integration tests
+
+GitHub's `ubuntu-latest` (26.04) runs jobs **as root**. Mosquitto drops
+privileges to the `mosquitto` user when it starts as root, so a broker whose
+config says `log_dest file /tmp/pytest-…/mosquitto.log` cannot open that file
+(owned by root, mode 0700) and exits before listening — which looked like a
+5-second timeout in every integration test. The tests now log to stdout
+(`log_dest stdout`), so no writable path is needed.
+
+The broker helpers also fail fast with mosquitto's own stderr and exit status
+when the broker exits early, and refuse a listener that belongs to another
+process (a stale broker from a previous test would otherwise "start" while it
+actually died with "Address already in use").
+
 ## Known gaps (runner capabilities are unknown here)
 
 - Docker socket access inside jobs and binfmt registration are assumed; the

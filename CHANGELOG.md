@@ -8,6 +8,12 @@ semantic versioning.
 
 ### Fixed
 
+- CI: the Mosquitto integration tests failed on GitHub's root-running
+  `ubuntu-latest` runner. Mosquitto drops to the `mosquitto` user when started
+  as root, could not write its `log_dest file` in pytest's tmp dir, and exited
+  before listening. The test brokers now log to stdout; the helpers also report
+  the broker's stderr and exit status instead of a bare timeout, and no longer
+  accept a listener owned by another process.
 - CI: the GitHub Python 3.9 job failed on the new `ubuntu-latest` (26.04),
   which has no setup-python build for 3.9; it now pins `ubuntu-24.04`. The
   version test no longer imports `tomllib` unconditionally (`tomli` fallback),

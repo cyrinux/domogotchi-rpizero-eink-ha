@@ -13,6 +13,7 @@ import subprocess
 import time
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
 import pytest
@@ -40,17 +41,16 @@ def broker(tmp_path_factory):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
                 "persistence false",
-                f"log_dest file {directory / 'mosquitto.log'}",
+                # Log to stdout: a log_dest file inside pytest's tmp dir is
+                # not writable by the broker when the tests run as root (CI
+                # runners), because mosquitto drops to the "mosquitto" user;
+                # mosquitto then exits before listening.
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = subprocess.Popen(
-        [MOSQUITTO, "-c", str(config)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    _wait_port(port, 5.0)
+    process = start_broker(config, port)
     yield port
     process.terminate()
     try:
@@ -65,15 +65,115 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _wait_port(port: int, timeout: float) -> None:
+def _listener_pids(port: int) -> set[int]:
+    """PIDs holding a TCP listening socket on ``port`` (empty when unavailable)."""
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        inodes = set()
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 10 or fields[3] != "0A":  # 0A = LISTEN
+                continue
+            local = fields[1]
+            if int(local.rsplit(":", 1)[1], 16) == port:
+                inodes.add(fields[9])
+        if not inodes:
+            continue
+        for fd_dir in Path("/proc").glob("[0-9]*/fd"):
+            try:
+                for fd in fd_dir.iterdir():
+                    try:
+                        target = str(fd.readlink())
+                    except OSError:
+                        continue
+                    if target.startswith("socket:[") and target[8:-1] in inodes:
+                        return {int(fd_dir.parent.name)}
+            except OSError:
+                continue
+    return set()
+
+
+def _owns_listener(port: int, process) -> bool:
+    """True when ``process`` (or its pid) is the one listening on ``port``.
+
+    Checking the port alone accepts any listener, including a stale broker left
+    by an earlier test: a second broker then "starts" while it actually exited
+    with "Address already in use". When /proc is unreadable the pid cannot be
+    verified and the port check is used alone.
+    """
+    pids = _listener_pids(port)
+    if not pids:
+        return True
+    return process.pid in pids or process.pid in _parent_pids(pids)
+
+
+def _parent_pids(pids: set[int]) -> set[int]:
+    parents = set()
+    for pid in pids:
+        try:
+            text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            parents.add(int(text.rsplit(")", 1)[1].split()[1]))
+        except (OSError, IndexError, ValueError):
+            continue
+    return parents
+
+
+def _wait_port(port: int, timeout: float, process=None) -> None:
+    """Wait until this broker listens on ``port``, or explain why nothing does.
+
+    A mosquitto that exits before listening (bad config, unwritable log path,
+    missing user, port already taken) must not look like a timeout: the test
+    reports the broker's own stderr and exit status instead. A port held by
+    another process is not "our" broker either.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if process is not None and process.poll() is not None:
+            output = ""
+            if process.stderr is not None:
+                try:
+                    output = process.stderr.read().decode("utf-8", "replace").strip()
+                except (OSError, ValueError):
+                    output = ""
+            raise AssertionError(
+                f"mosquitto exited with status {process.returncode} before listening on "
+                f"port {port}: {output or '<no stderr>'}"
+            )
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
+                if process is None or _owns_listener(port, process):
+                    return
         except OSError:
-            time.sleep(0.05)
-    raise AssertionError(f"mosquitto did not listen on port {port}")
+            pass
+        time.sleep(0.05)
+    output = ""
+    if process is not None and process.stderr is not None:
+        process.terminate()
+        try:
+            _, rest = process.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            rest = b""
+        output = (rest or b"").decode("utf-8", "replace").strip()
+    raise AssertionError(
+        f"mosquitto did not listen on port {port} within {timeout:g}s "
+        f"(another process may hold it): {output or '<no stderr>'}"
+    )
+
+
+def start_broker(config_file, port: int, timeout: float = 5.0):
+    """Start mosquitto with the given config and wait for its listener."""
+    process = subprocess.Popen(
+        [MOSQUITTO, "-c", str(config_file)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+    )
+    _wait_port(port, timeout, process=process)
+    return process
 
 
 def _wait_until(predicate, timeout=8.0) -> bool:
@@ -332,17 +432,16 @@ def _start_broker(directory, port):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
                 "persistence false",
-                f"log_dest file {directory / 'mosquitto.log'}",
+                # Log to stdout: a log_dest file inside pytest's tmp dir is
+                # not writable by the broker when the tests run as root (CI
+                # runners), because mosquitto drops to the "mosquitto" user;
+                # mosquitto then exits before listening.
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = subprocess.Popen(
-        [MOSQUITTO, "-c", str(config)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    _wait_port(port, 5.0)
+    process = start_broker(config, port)
     return process
 
 
@@ -414,17 +513,16 @@ def _start_tls_broker(directory, port):
                 "cafile " + str(cert),
                 "certfile " + str(cert),
                 "keyfile " + str(key),
-                f"log_dest file {directory / 'mosquitto-tls.log'}",
+                # Log to stdout: a log_dest file inside pytest's tmp dir is
+                # not writable by the broker when the tests run as root (CI
+                # runners), because mosquitto drops to the "mosquitto" user;
+                # mosquitto then exits before listening.
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = subprocess.Popen(
-        [MOSQUITTO, "-c", str(config)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    _wait_port(port, 5.0)
+    process = start_broker(config, port)
     return process, cert, key
 
 
@@ -492,7 +590,11 @@ def test_ipv6_broker_connection(tmp_path, clock):
             [
                 f"listener {port} ::1",
                 "allow_anonymous true",
-                f"log_dest file {directory / 'mosquitto-ipv6.log'}",
+                # Log to stdout: a log_dest file inside pytest's tmp dir is
+                # not writable by the broker when the tests run as root (CI
+                # runners), because mosquitto drops to the "mosquitto" user;
+                # mosquitto then exits before listening.
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
@@ -500,12 +602,18 @@ def test_ipv6_broker_connection(tmp_path, clock):
     process = subprocess.Popen(
         [MOSQUITTO, "-c", str(config_file)],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
     )
     if not _wait_port6(port):
         process.terminate()
-        process.wait(timeout=5)
-        pytest.skip("IPv6 loopback is unavailable on this host")
+        try:
+            _, rest = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            rest = b""
+        detail = (rest or b"").decode("utf-8", "replace").strip()
+        pytest.skip(f"IPv6 loopback is unavailable on this host: {detail or 'no listener'}")
     try:
         config = _config(port, tmp_path, mode="direct", device_id="ipv6-pet")
         config = replace(config, mqtt=replace(config.mqtt, host="::1"))
@@ -554,17 +662,16 @@ def test_authenticated_broker(tmp_path, clock):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous false",
                 "password_file " + str(password_file),
-                f"log_dest file {directory / 'mosquitto-auth.log'}",
+                # Log to stdout: a log_dest file inside pytest's tmp dir is
+                # not writable by the broker when the tests run as root (CI
+                # runners), because mosquitto drops to the "mosquitto" user;
+                # mosquitto then exits before listening.
+                "log_dest stdout",
             ]
         ),
         encoding="utf-8",
     )
-    process = subprocess.Popen(
-        [MOSQUITTO, "-c", str(config_file)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    _wait_port(port, 5.0)
+    process = start_broker(config_file, port)
     try:
         config = _config(port, tmp_path, mode="direct", device_id="auth-pet")
         config = replace(
