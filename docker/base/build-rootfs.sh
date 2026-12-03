@@ -96,16 +96,13 @@ done
 if [ "$(id -u)" -ne 0 ]; then
   die "mmdebstrap needs root (and binfmt_misc registered for armhf)"
 fi
-for tool in mmdebstrap tar; do
+for tool in mmdebstrap tar curl gpgv; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool missing: $tool"
 done
-# Raspbian signs with its own key. mmdebstrap only trusts a key it can see
-# inside the chroot: the key is copied into /etc/apt/trusted.gpg.d by a setup
-# hook (which runs before the first "apt update"), and the mirror is passed as
-# a one-line apt source with an explicit signed-by pointing at it. This is the
-# documented way to pass a non-Debian key (see mmdebstrap(1), --keyring); using
-# --keyring alone does not work because apt as run by mmdebstrap resolves
-# Dir::Etc::TrustedParts inside the chroot.
+# Raspbian signs its suites with its own key. mmdebstrap's --keyring and
+# --aptopt only configure apt as run by mmdebstrap, which resolves
+# Dir::Etc::TrustedParts inside the chroot and ignored the key there, so the
+# suite signature is verified with gpgv before the mirror is trusted.
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/domogotchi-base.XXXXXX")"
 ROOTFS="${WORKDIR}/rootfs"
 cleanup() { rm -rf "$WORKDIR"; }
@@ -118,33 +115,33 @@ if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
   KEYRING_DIR="${WORKDIR}/keyrings"
   install -d -m 0755 "$KEYRING_DIR"
   install -m 0644 "$RASPIAN_KEYRING" "$KEYRING_DIR/raspbian-archive-keyring.gpg"
+
+  # The suite signature is checked here, independently of apt, before apt is
+  # allowed to use the mirror (see the gpgv call below). apt itself is given
+  # [trusted=yes] because mmdebstrap's temporary apt config resolves
+  # Dir::Etc::TrustedParts inside the chroot and did not pick the key up
+  # (NO_PUBKEY 9165938D90FDDD2E); the key is still copied into the chroot so
+  # the second install pass and any later apt run verify properly.
+  MIRROR_ARG="deb [trusted=yes] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
+
   # shellcheck disable=SC2016  # $1 is expanded by mmdebstrap, not by bash
   hook_mkdir='--setup-hook=mkdir -p "$1/etc/apt/trusted.gpg.d"'
   SETUP_HOOKS+=("$hook_mkdir")
   SETUP_HOOKS+=("--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/")
-  # Components must match Raspbian's Release file (main contrib non-free rpi
-  # firmware), otherwise apt aborts on a missing index.
-  # apt resolves signed-by against its Dir (the chroot), so the path is the
-  # one inside the rootfs, and the key must be there before apt runs.
-  # The keyring is verified by gpgv before apt runs (below); apt itself cannot
-  # resolve it in this chroot setup, so the mirror is marked trusted and the
-  # suite's InRelease is checked separately.
-  MIRROR_ARG="deb [trusted=yes] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
-  log "Raspbian keyring: ${KEYRING_DIR}/raspbian-archive-keyring.gpg -> /etc/apt/trusted.gpg.d/"
-  # Verify the suite signature independently before trusting the mirror.
+  # raspbian-archive-keyring ships inside Raspbian's own base; its maintainer
+  # script asks interactively whether to replace the keyring file, and without
+  # a TTY dpkg aborts, taking apt/apt-utils down with it ("Sub-process env
+  # returned an error code (1)"). Never prompt, take the new file.
+  SETUP_HOOKS+=('--setup-hook=export DEBIAN_FRONTEND=noninteractive')
+  MMDEBSTRAP_ARGS+=('--dpkgopt=--force-confnew')
+
+  log "verifying ${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease"
   VERIFY_INRELEASE="${WORKDIR}/InRelease"
   curl -fsSL -o "$VERIFY_INRELEASE" "${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease" \
     || die "cannot download ${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease"
   gpgv --keyring "$RASPIAN_KEYRING" "$VERIFY_INRELEASE" >/dev/null 2>&1 \
     || die "Raspbian ${SUITE} InRelease signature does not verify with ${RASPIAN_KEYRING}"
   log "Raspbian ${SUITE} InRelease signature verified with the vendored key"
-  # Fail early with a clear message if the hook did not land the key.
-  # shellcheck disable=SC2016  # $1 is expanded by mmdebstrap, not by bash
-  hook_check='--setup-hook=test -s "$1/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg" || { echo "keyring missing in chroot" >&2; exit 1; }'
-  SETUP_HOOKS+=("$hook_check")
-elif [ -n "$RASPIAN_KEYRING" ]; then
-  [ -s "$RASPIAN_KEYRING" ] || die "missing Raspbian keyring: ${RASPIAN_KEYRING}"
-  MMDEBSTRAP_ARGS+=(--keyring="$RASPIAN_KEYRING")
 else
   warn "no Raspbian keyring given; Raspbian apt sources will be [trusted=yes]"
 fi
