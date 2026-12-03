@@ -139,7 +139,9 @@ if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
     || die "Raspbian ${SUITE} InRelease signature does not verify with ${RASPIAN_KEYRING}"
   log "Raspbian ${SUITE} InRelease signature verified with the vendored key"
   # Fail early with a clear message if the hook did not land the key.
-  SETUP_HOOKS+=('--setup-hook=test -s "$1/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg" || { echo "keyring missing in chroot" >&2; exit 1; }')
+  # shellcheck disable=SC2016  # $1 is expanded by mmdebstrap, not by bash
+  hook_check='--setup-hook=test -s "$1/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg" || { echo "keyring missing in chroot" >&2; exit 1; }'
+  SETUP_HOOKS+=("$hook_check")
 elif [ -n "$RASPIAN_KEYRING" ]; then
   [ -s "$RASPIAN_KEYRING" ] || die "missing Raspbian keyring: ${RASPIAN_KEYRING}"
   MMDEBSTRAP_ARGS+=(--keyring="$RASPIAN_KEYRING")
