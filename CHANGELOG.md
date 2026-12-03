@@ -29,6 +29,23 @@ semantic versioning.
 
 ### Added
 
+- `scripts/build-image.sh --generic` (now the default) builds a credential-free
+  image: no Wi-Fi/MQTT/login prompts, never a generated password, and the
+  boot partition gets the container image tarball plus the host scripts/units
+  instead of the repository. `--provisioned` keeps the legacy one-step flow.
+- `scripts/provision-image.sh IMAGE` injects Wi-Fi/MQTT/login/display settings
+  and the `domogotchi-provisioned` marker on the workstation (rootless), with
+  `--display-model` mandatory; it refuses an already provisioned image and
+  verifies the result with `mdir`/`mtype`.
+- The SD image pins the Raspberry Pi OS release (date + SHA256) instead of the
+  moving `_latest` alias; `--sha256` verifies a custom base image.
+- `scripts/build-release-wheel.sh` builds the release wheel with the git tag
+  stamped into a copy of the tree.
+- `make image`, `make provision`, `make docker`, `make wheel` targets.
+- An `e2e` test suite that builds and provisions a full image against the
+  pinned base and checks the boot partition with `mdir`/`mtype`; it is skipped
+  unless `DOMOGOTCHI_E2E_BASE` points at the release image.
+
 - Docker payload: a `linux/arm/v6` application image (`docker/Dockerfile`) built
   on a self-built Raspbian trixie base (`docker/base/`), because Debian armhf and
   the official `python` images are arm/v7 and crash on the ARMv6 Zero W.

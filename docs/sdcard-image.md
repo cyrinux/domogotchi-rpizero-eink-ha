@@ -1,158 +1,183 @@
-# Build a dd-able SD card image
+# SD card image: build generic, provision locally
 
-`scripts/build-image.sh` creates a raw Raspberry Pi OS Lite image with Domogotchi
-pre-seeded and WiFi/MQTT provisioning supplied at build time. It runs on a normal
-Linux/macOS/NixOS workstation **without root** and outputs a `.img` (optionally
-`.img.xz`) ready for `dd`.
+The SD-card flow has two steps, on purpose:
 
-The image uses a **first-boot installer**: on the first boot it configures WiFi,
-installs Debian/Python dependencies and Domogotchi from the bundled payload, then
-reboots into the service. Installation therefore needs internet access on first
-boot, but the running pet itself works fully offline afterwards.
+1. **Build a generic image** (`scripts/build-image.sh`) — no Wi-Fi, MQTT,
+   login or display settings, never a generated password. This is what CI
+   releases, so a published `.img.xz` contains no credentials.
+2. **Provision it locally** (`scripts/provision-image.sh`) — inject Wi-Fi,
+   MQTT, login and display settings plus a `domogotchi-provisioned` marker,
+   then flash.
 
-> This path has not been booted on physical hardware by this repository. Test it
-> on a spare SD card and verify the display revision/orientation. For a fully
-> provisioned image built offline, use the normal installer on a Pi or a
-> chroot/QEMU workflow.
+Both scripts run on a normal Linux/macOS/NixOS workstation **without root**.
+
+On first boot the image configures Wi-Fi, loads the application **container
+image** from a tarball on the boot partition, installs the host scripts and
+systemd units, validates the configuration and reboots into the service.
+Installation needs internet access on first boot (apt for `docker.io`); the
+pet then works fully offline.
+
+> Neither script has been booted on physical hardware by this repository. Test
+> on a spare SD card and verify the display revision/orientation with
+> `domogotchi display-test --model v2|v3|v4`.
 
 ## Requirements
 
 - `sfdisk`, `dd`, `mtools` (`mcopy`/`mtype`/`mdir`), `python3`, `tar`, `base64`,
-  `openssl`, `curl`, `xz`.
+  `openssl`, `curl`, `xz`, `sha256sum` (or `shasum`).
 - ~4 GB free disk for the decompressed image.
-- Network access to download Raspberry Pi OS Lite (`raspios_lite_armhf_latest`,
-  currently Raspberry Pi OS Trixie 32-bit) unless you pass a local `--image`.
-- A WiFi SSID/password (or Ethernet + `--skip-wifi`).
+- Network access for the pinned base image, unless you pass a local `--image`.
 
-## Usage
+The base OS is **pinned** (release date + SHA256). The moving
+`raspios_lite_armhf_latest` alias is deliberately not the default: an unpinned
+base silently changes the kernel and firmware under a released image. Current
+pin (see `DEFAULT_IMAGE_URL`/`DEFAULT_IMAGE_SHA256` in `build-image.sh`):
 
-Interactive prompts for WiFi/login/MQTT passwords:
-
-```bash
-./scripts/build-image.sh \
-  --mqtt-host 192.168.1.10 \
-  --mqtt-username domogotchi \
-  --output domogotchi.img
+```text
+raspios_lite_armhf-2026-12-02/2026-12-02-raspios-trixie-armhf-lite.img.xz
+sha256 a1ae8cf488df333c994c21f84cc7dd6bb68941167878075e7609f3415e63afbf
 ```
 
-Non-interactive example (be careful with shell history/passwords):
+A base image built from `--image PATH` is accepted, but without the pinned
+checksum it only warns; pass `--sha256 HEX` (or `.sha256` file content) to
+verify it.
+
+## Step 1: build the generic image
 
 ```bash
-WIFI_PASSWORD='wifi-secret' MQTT_PASSWORD='broker-secret' \
+# Recommended: ship the application as a container image.
 ./scripts/build-image.sh \
+  --container-image domogotchi-image.tar.gz \
+  --output domogotchi-generic.img --xz
+```
+
+`--container-image` accepts a `docker save` tarball (the `.tar.gz` made by
+`docker save IMAGE | gzip`) or an image reference that will be saved locally.
+The tarball is expected to be 100–150 MB; the script refuses anything above
+400 MB because the boot partition is 512 MB.
+
+`make image` is the same command without `--container-image`; it then falls
+back to the legacy source payload and warns. `make docker` builds
+`domogotchi:latest` for ARMv6 so you can `docker save` it yourself.
+
+The boot partition gets:
+
+- `domogotchi-firstboot.sh` — the first-boot hook run from `systemd.run=`;
+- `domogotchi-host/` — `scripts/install.sh`, the updater, the uninstaller and
+  the systemd units (so the host does not need the repository);
+- `domogotchi-image.tar.gz` — the application container image, or
+  `domogotchi-payload.tar.gz` for a source-based image;
+- `config.txt` edits: `dtparam=spi=on`.
+
+No Wi-Fi, MQTT, login or password files are written.
+
+### Legacy one-step build
+
+`--provisioned` still builds an image that asks for Wi-Fi/MQTT/login/display
+details now and injects them directly, then adds the same marker. It is
+convenient locally, but the resulting image **contains credentials** — do not
+publish it.
+
+## Step 2: provision the image
+
+```bash
+./scripts/provision-image.sh \
+  --display-model v2 \
   --wifi-ssid 'MyHome' --wifi-country FR \
   --hostname domogotchi --pi-user pi \
   --device-id living-room --device-name 'Living Room Pet' \
-  --display-model waveshare_2in13_v4 --orientation 180 \
-  --language en --character cat --home-mode automatic \
+  --orientation 180 --language en --character cat --home-mode automatic \
   --mqtt-host 192.168.1.10 --mqtt-port 1883 --mqtt-username domogotchi \
-  --output domogotchi-living-room.img --xz
+  domogotchi-generic.img
 ```
 
-Optional hardware flags:
+- `--display-model` is **mandatory** (`v2`, `v3` or `v4`); there is no default
+  because provisioning the wrong revision leaves the panel blank. Confirm the
+  HAT revision with `domogotchi display-test --model` on the device.
+- Passwords are prompted (not echoed) or read from `WIFI_PASSWORD`,
+  `MQTT_PASSWORD`, `PI_PASSWORD`. A generated login password is written to the
+  image but **never printed**; recover it from `::/userconf.txt` on the boot
+  partition or reset it with `passwd` on the device.
+- An `.xz`/`.zip` input is decompressed next to the original; an `.img` is
+  modified in place.
+- The script refuses an image that is already provisioned (use `--force`) or
+  that is not a Domogotchi image (`::/domogotchi-firstboot.sh` missing), then
+  checks the result with `mdir`/`mtype`.
 
-- `--rtc CHIP` adds `dtparam=i2c_arm=on` and `dtoverlay=i2c-rtc,CHIP` (for
-  example `mcp7941x`, `ds3231`, `pcf8523`) under `[all]` in `config.txt`. First
-  boot removes `fake-hwclock` and lets udev set the system clock from the RTC.
-- `--usb-gadget` turns the Pi Zero USB **data** port into an Ethernet gadget
-  (`dtoverlay=dwc2`, `modules-load=dwc2,g_ether` with stable random MACs). `usb0`
-  gets the static address from `--usb-address` (default `10.3.14.15/24`). On
-  the computer, give the new USB network interface `10.3.14.1/24` and run
-  `ssh pi@10.3.14.15`. This works even if Wi-Fi never connects, so you can read
-  `/boot/firmware/domogotchi-firstboot.log` and `journalctl`.
+Optional hardware flags: `--rtc CHIP` (`mcp7941x`, `ds3231`, `pcf8523`…),
+`--usb-gadget`/`--usb-address` (USB Ethernet gadget on the Zero's data port,
+default `10.3.14.15/24`; give the computer `10.3.14.1/24` and
+`ssh pi@10.3.14.15` — useful when Wi-Fi never comes up).
 
 **AP compatibility notes** (seen with a Turris/OpenWrt AP on the IOT SSID):
 
 - The access point must transmit in the same country: a router left on its
   default (often `US`) with a Pi at `--wifi-country FR` can fail the Wi-Fi
-  association and leave `wlan0` without a lease. Check
-  `uci get wireless.radio1.country` on the AP.
+  association and leave `wlan0` without a lease.
 - `trucmuche (iot)` uses WPA3 SAE in mixed mode with `sae_pwe=2` (H2E only);
   Raspberry Pi OS `wpa_supplicant` supports it, but older firmware images may
-  negotiate a different SAE method and fail. Test with `nmcli`/`wpa_cli`, or use
-  the 2.4 GHz SSID from `--wifi-ssid`.
-- If the Pi never appears in the AP's DHCP logs, firstboot likely never reached
-  the network: read `/boot/firmware/domogotchi-firstboot.log` and use the USB
-  gadget (`--usb-gadget`, `ssh pi@USB_ADDRESS`) to inspect it offline.
+  negotiate a different SAE method and fail.
+- If the Pi never appears in the AP's DHCP logs, first boot likely never
+  reached the network: read `/boot/firmware/domogotchi-firstboot.log` and use
+  the USB gadget to inspect it offline.
 
 Wi-Fi and `usb0` go in the boot partition's cloud-init `network-config`, which
 Raspberry Pi OS Trixie applies on first boot, before the Domogotchi first-boot
 script runs. That file holds the Wi-Fi password, so it is deleted once
 provisioning succeeds.
 
-Write it to an SD card:
+## Flash
 
 ```bash
-sudo dd if=domogotchi-living-room.img of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=domogotchi-generic.img of=/dev/sdX bs=4M conv=fsync status=progress
 sync
 ```
 
 Double-check `/dev/sdX` before running `dd`; it is destructive.
 
-On first boot:
+## First boot
 
-1. Raspberry Pi OS creates the login user from `userconf.txt`, enables SSH (if
-   selected), and uses your WiFi credentials.
-2. The first-boot script installs dependencies and Domogotchi from the bundled
-   payload, validates the configuration, enables the service and reboots.
-3. Connect with `ssh pi@domogotchi.local` (or the configured hostname/user) and
-   check `journalctl -u domogotchi -f`.
-4. Edit `/etc/domogotchi/config.yaml` for real Home Assistant entities/rules and
-   `/etc/domogotchi/secrets.env` for broker credentials if you skipped them.
+1. Raspberry Pi OS creates the login user from `userconf.txt`, enables SSH and
+   uses the cloud-init network-config.
+2. `domogotchi-firstboot.sh` refuses with a clear log line if the image was not
+   provisioned. Otherwise it sets the hostname, waits for the network, installs
+   `docker.io` via `scripts/install.sh --docker --no-start`, loads the container
+   tarball, validates the configuration inside the image, removes
+   `systemd.run=` from `cmdline.txt`, deletes the boot-partition credential
+   files and reboots.
+3. The container service starts and the pet appears within a minute.
+4. `ssh pi@domogotchi.local`, then `journalctl -u domogotchi-docker -f`.
+5. Edit `/etc/domogotchi/config.yaml` for real Home Assistant entities/rules.
+
+A failed first boot keeps `systemd.run=` so the next boot retries; read
+`/boot/firmware/domogotchi-firstboot.log`.
 
 ## What gets customized
 
-- `device.id`, name, language, character and default display mode.
-- Display model/orientation and SPI enabled in `config.txt`.
-- MQTT host/port/username; the password goes to a protected
-  `/etc/domogotchi/secrets.env` generated on first boot.
-- Example automatic rules/scenes (or direct mode if selected).
-- WiFi: NetworkManager keyfile for Bookworm/Trixie and a legacy
-  `wpa_supplicant.conf` fallback.
-- Login user/password via `userconf.txt`. SSH is enabled by default (`--no-ssh`
-  disables it): the `ssh` marker file enables sshd before Domogotchi exists, and
-  first boot additionally installs `openssh-server` and enables `ssh.service`,
-  so sshd keeps running after provisioning even once the marker is removed.
+- `device.id`, name, language, character, default mode, timezone.
+- `display.model` (mandatory) and orientation.
+- MQTT host/port/username; the password goes to `/etc/domogotchi/secrets.env`
+  on first boot.
+- Wi-Fi (SSID/password/country), optional USB gadget address.
+- Login user/password and SSH.
 - Hostname.
-- Kernel command line first-boot hook (`systemd.run`) and a bundled payload tar.
-
-After successful provisioning the script removes the boot-partition payload,
-WiFi provisioning files, generated config/secrets seed and the command-line
-hook, then reboots. If provisioning fails, the boot hook remains so the next
-boot can retry; inspect the log on the boot partition.
+- Optional RTC overlay and I2C.
 
 ## Security and limitations
 
-- During the first boot, WiFi/MQTT credentials temporarily exist in the boot FAT
-  partition. Remove the SD card/wipe it after provisioning if that is a concern.
-- The generated login password is printed only if it was auto-generated; change
-  it after first login.
-- First-boot install time on a Pi Zero W can be several minutes (apt + venv).
-- The device must be able to reach the MQTT broker. On a segmented network
-  (e.g. an IOT VLAN), the broker usually sits on another subnet or VLAN, so the
-  firewall must allow `<iot subnet> -> <broker ip>:<broker port>/tcp` and the
-  router must forward between the zones; a broker bound to `127.0.0.1` is not
-  reachable at all. Without this the display stays on its offline screen.
-- The script assumes the Raspberry Pi OS boot path `/boot/firmware` by default;
-  pass `--boot-path /boot` for older Bullseye images.
-- It uses the current official image URL; pass `--image path/to/img.xz` for a
-  pinned image and record its checksum yourself.
-- It does not validate physical hardware. Verify display model/orientation,
-  SPI, buttons and battery on the target device.
-- The image is based on Raspberry Pi OS and retains its licenses/attribution
-  alongside Domogotchi's MIT code.
+- Credentials exist in the boot FAT partition between provisioning and the
+  successful first boot; wipe or reformat the card afterwards if that matters.
+- First-boot install time on a Pi Zero W is dominated by `apt` (a few minutes);
+  the container image itself is only loaded, not built.
+- The device must reach the MQTT broker. On a segmented network the firewall
+  must allow `<iot subnet> -> <broker ip>:<broker port>/tcp`.
+- The image is based on Raspberry Pi OS and retains its licenses alongside
+  Domogotchi's MIT code.
+- Neither script validates physical hardware.
 
-## First-boot log
+## CI
 
-The script writes `domogotchi-firstboot.log` on the boot partition. If the
-device does not come up, mount the SD card on a computer and read that file;
-it records WiFi setup, apt retries, installer output and validation failures.
-
-## Alternative: fully provisioned image
-
-If you need an image that works immediately without network installation, run
-the regular installer on a Raspberry Pi, configure it, and clone the SD card, or
-use a chroot/QEMU loop-mount workflow with `scripts/install.sh` and
-`DOMOGOTCHI_OFFLINE=1`. The installer supports offline image builds (it creates
-the systemd enablement symlink directly). This repository's automated script
-deliberately stays rootless and uses first-boot provisioning.
+`.forgejo/workflows/image.yml` builds the generic image with the container
+image, compresses it, publishes it as an artifact, attaches it to the release
+with its `.sha256`, and checks the boot partition contains no credentials
+(`mdir`/`mtype`).

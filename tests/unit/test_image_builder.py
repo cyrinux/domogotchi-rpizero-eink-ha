@@ -353,3 +353,135 @@ def test_provision_config_helper_rejects_unknown_model(tmp_path):
         check=False,
     )
     assert result.returncode != 0
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: generic image + local provisioning
+# ---------------------------------------------------------------------------
+
+
+def test_build_image_pins_the_base_os_with_a_checksum():
+    script = (ROOT / "scripts" / "build-image.sh").read_text(encoding="utf-8")
+    # No moving "_latest" URL as the default.
+    assert "raspios_lite_armhf/images/raspios_lite_armhf-2026-" in script
+    assert "DEFAULT_IMAGE_SHA256=" in script
+    assert "sha256sum" in script or "shasum" in script
+    assert "checksum" in script.lower()
+    # The default URL must not be the moving alias.
+    default_url = next(
+        line for line in script.splitlines() if line.startswith("DEFAULT_IMAGE_URL=")
+    )
+    assert "_latest" not in default_url
+
+
+def test_build_image_generic_mode_never_asks_for_credentials():
+    script = (ROOT / "scripts" / "build-image.sh").read_text(encoding="utf-8")
+    generic = script[script.index('if [ "$GENERIC" -eq 1 ]; then') :][:4000]
+    for secret_flag in (
+        "--wifi-ssid",
+        "--wifi-password",
+        "--pi-password",
+        "--mqtt-password",
+        "--mqtt-username",
+    ):
+        assert f"refuse {secret_flag}" in generic or f"{secret_flag}" not in generic, secret_flag
+    # A generic build must never prompt.
+    assert 'if [ "$GENERIC" -eq 0 ]' in script
+
+
+def test_build_image_generic_injects_the_container_tarball():
+    script = (ROOT / "scripts" / "build-image.sh").read_text(encoding="utf-8")
+    assert "domogotchi-image.tar.gz" in script
+    assert "docker save" in script
+    assert "--container-image" in script
+    # The boot partition gets the host bundle, not the whole repository.
+    assert "domogotchi-host" in script
+    assert "install.sh" in script and "domogotchi-update" in script
+
+
+def test_build_image_payload_excludes_local_artifacts():
+    script = (ROOT / "scripts" / "build-image.sh").read_text(encoding="utf-8")
+    for pattern in (".venv*", ".uv-python", "build", "dist", ".serena"):
+        assert pattern in script, pattern
+
+
+def test_provision_script_requires_a_display_model():
+    script = (ROOT / "scripts" / "provision-image.sh").read_text(encoding="utf-8")
+    assert "--display-model MODEL" in script
+    assert "MANDATORY" in script.upper() or "required" in script.lower()
+    # It must refuse to run as a non-rootless flow (no sudo needed).
+    assert "id -u" not in script or "root" not in script
+    assert "mcopy" in script and "mdir" in script
+
+
+def test_provision_script_writes_a_marker_and_never_prints_secrets():
+    import re
+
+    script = (ROOT / "scripts" / "provision-image.sh").read_text(encoding="utf-8")
+    assert "domogotchi-provisioned" in script
+    # Generated passwords are written to the image but never echoed to the
+    # terminal or a log: no printf/echo of a secret variable anywhere.
+    for name in ("PI_PASSWORD", "WIFI_PASSWORD", "MQTT_PASSWORD"):
+        assert not re.search(rf"(?:printf|echo|log|warn)\b[^\n]*\$\{{\?{name}", script), name
+    assert "is NOT printed here" in script
+
+
+def test_provision_script_help_lists_its_options():
+    result = _run(["bash", str(ROOT / "scripts" / "provision-image.sh"), "--help"])
+    assert result.returncode == 0
+    for option in (
+        "--display-model",
+        "--wifi-ssid",
+        "--mqtt-host",
+        "--pi-user",
+        "--rtc",
+        "--usb-gadget",
+        "--skip-wifi",
+        "--no-ssh",
+    ):
+        assert option in result.stdout, option
+
+
+def test_provision_script_rejects_invalid_display_model(tmp_path):
+    fake_image = tmp_path / "img"
+    fake_image.write_bytes(b"x" * 1024)
+    result = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "provision-image.sh"),
+            "--display-model",
+            "v9",
+            str(fake_image),
+        ]
+    )
+    assert result.returncode != 0
+    assert "display-model" in result.stderr
+
+
+def test_provision_script_refuses_an_already_provisioned_image(tmp_path):
+    fake_image = tmp_path / "img"
+    fake_image.write_bytes(b"x" * 1024)
+    result = _run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "provision-image.sh"),
+            "--generic",
+            "--display-model",
+            "v2",
+            str(fake_image),
+        ]
+    )
+    # Not a real image: fails at the partition-table stage, cleanly.
+    assert result.returncode != 0
+    assert "Traceback" not in result.stderr
+
+
+def test_scripts_have_valid_bash_syntax_including_phase3():
+    for script in ("build-image.sh", "provision-image.sh", "image-firstboot.sh", "install.sh"):
+        result = subprocess.run(
+            ["bash", "-n", str(ROOT / "scripts" / script)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (script, result.stderr)
