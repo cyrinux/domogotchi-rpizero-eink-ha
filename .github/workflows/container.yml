@@ -171,6 +171,17 @@ jobs:
           ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || true
           sudo update-binfmts --display qemu-arm | head -8 || true
 
+      - name: Diagnose apt with the key in the chroot
+        run: |
+          set -x
+          d="$(mktemp -d)"
+          sudo mmdebstrap --variant=minbase --architectures=armhf \
+            --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
+            --setup-hook="copy-in docker/base/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" \
+            --setup-hook='set -x; ls -l "$1/etc/apt/trusted.gpg.d/"; echo "--- apt-config:"; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-config dump | grep -i "trusted"; echo "--- sources.list:"; cat "$1/etc/apt/sources.list"' \
+            --setup-hook='exit 1' trixie "$d/rootfs" "deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg] http://raspbian.raspberrypi.com/raspbian/ trixie main" 2>&1 | tail -30 || true
+          sudo rm -rf "$d"
+
       - name: Build the Raspbian trixie rootfs
         run: |
           sudo ./docker/base/build-rootfs.sh --output "$RUNNER_TEMP/domogotchi-base.tar"

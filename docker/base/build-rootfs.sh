@@ -121,7 +121,12 @@ if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
   SETUP_HOOKS+=("--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/")
   # Components must match Raspbian's Release file (main contrib non-free rpi
   # firmware), otherwise apt aborts on a missing index.
+  # apt resolves signed-by against its Dir (the chroot), so the path is the
+  # one inside the rootfs, and the key must be there before apt runs.
   MIRROR_ARG="deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
+  log "Raspbian keyring: ${KEYRING_DIR}/raspbian-archive-keyring.gpg -> /etc/apt/trusted.gpg.d/"
+  # Fail early with a clear message if the hook did not land the key.
+  SETUP_HOOKS+=('--setup-hook=test -s "$1/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg" || { echo "keyring missing in chroot" >&2; exit 1; }')
 elif [ -n "$RASPIAN_KEYRING" ]; then
   [ -s "$RASPIAN_KEYRING" ] || die "missing Raspbian keyring: ${RASPIAN_KEYRING}"
   MMDEBSTRAP_ARGS+=(--keyring="$RASPIAN_KEYRING")
