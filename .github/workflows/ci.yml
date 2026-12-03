@@ -73,26 +73,19 @@ jobs:
       - name: Diagnose the Mosquitto environment
         run: |
           set -x
-          id
-          mosquitto --version
-          echo "--- mounts:"
-          mount | grep -E " /tmp | /home " || true
-          echo "--- AppArmor status for mosquitto:"
-          sudo aa-status 2>&1 | grep -i mosquitto || echo "no mosquitto profile active"
-          echo "--- minimal config, several locations:"
-          for where in "$HOME" "$GITHUB_WORKSPACE" /var/tmp /tmp; do
-            f="$where/mosq-diag.conf"
-            printf 'listener 18835 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > "$f" 2>/dev/null || { echo "cannot write $f"; continue; }
-            chmod 644 "$f"
-            printf '%s: ' "$f"
-            timeout 2 mosquitto -c "$f" 2>&1 | head -2 | tr '\n' ' '
-            echo
-          done
-          echo "--- same file via a symlink in /tmp:"
-          ln -sf "$HOME/mosq-diag.conf" /tmp/mosq-link.conf
-          timeout 2 mosquitto -c /tmp/mosq-link.conf 2>&1 | head -2 || true
-          echo "--- mosquitto -d style: no -c at all:"
-          ( cd /tmp && printf 'listener 18836 127.0.0.1\nallow_anonymous true\n' > /tmp/mosq-abs.conf && timeout 2 /usr/sbin/mosquitto -c /tmp/mosq-abs.conf 2>&1 | head -2 ) || true
+          sudo aa-status 2>&1 | grep -A3 -i "profiles in enforce" | head -5 || true
+          sudo aa-status 2>&1 | grep -i mosquitto || true
+          sudo ls -l /etc/apparmor.d/ 2>/dev/null | grep -i mosquitto || true
+          sudo cat /etc/apparmor.d/usr.sbin.mosquitto 2>/dev/null | head -30 || true
+          echo "--- config under /etc/mosquitto (the profile's allowed path):"
+          sudo mkdir -p /etc/mosquitto/diag
+          sudo printf 'listener 18837 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' > /etc/mosquitto/diag/m.conf
+          timeout 2 mosquitto -c /etc/mosquitto/diag/m.conf 2>&1 | head -3 || true
+          echo "--- with password_file in /etc/mosquitto:"
+          sudo sh -c 'mosquitto_passwd -b -c /etc/mosquitto/diag/passwords pet secret'
+          sudo printf 'listener 18838 127.0.0.1\nallow_anonymous false\npassword_file /etc/mosquitto/diag/passwords\n' > /etc/mosquitto/diag/auth.conf
+          timeout 2 mosquitto -c /etc/mosquitto/diag/auth.conf 2>&1 | head -3 || true
+          sudo rm -rf /etc/mosquitto/diag
 
       - name: Run integration tests
         run: python -m pytest tests/integration -q
