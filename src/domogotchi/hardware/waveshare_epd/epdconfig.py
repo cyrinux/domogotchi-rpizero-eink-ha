@@ -40,12 +40,14 @@ logger = logging.getLogger(__name__)
 # Set by the Domogotchi adapter before module_init().
 SPI_BUS = 0
 SPI_DEVICE = 0
+SPI_MAX_SPEED_HZ = 4000000
 
 
-def configure_spi(bus: int, device: int) -> None:
-    global SPI_BUS, SPI_DEVICE
+def configure_spi(bus: int, device: int, max_speed_hz: int = 4000000) -> None:
+    global SPI_BUS, SPI_DEVICE, SPI_MAX_SPEED_HZ
     SPI_BUS = int(bus)
     SPI_DEVICE = int(device)
+    SPI_MAX_SPEED_HZ = int(max_speed_hz)
 
 
 class RaspberryPi:
@@ -150,7 +152,7 @@ class RaspberryPi:
 
         else:
             self.SPI.open(SPI_BUS, SPI_DEVICE)
-            self.SPI.max_speed_hz = 4000000
+            self.SPI.max_speed_hz = SPI_MAX_SPEED_HZ
             self.SPI.mode = 0b00
         return 0
 

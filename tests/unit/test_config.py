@@ -288,3 +288,33 @@ def test_environment_language_and_button_character_validation(tmp_path):
     config = load_config_from_dict({}, base_dir=tmp_path)
     with pytest.raises(ConfigError, match="DOMOGOTCHI_LANGUAGE"):
         _apply_environment(config, {"DOMOGOTCHI_LANGUAGE": "de"}, tmp_path)
+
+
+def test_spi_max_speed_defaults_follow_the_panel_revision(tmp_path):
+    v2 = load_config_from_dict({"display": {"model": "v2"}}, base_dir=tmp_path)
+    v3 = load_config_from_dict({"display": {"model": "v3"}}, base_dir=tmp_path)
+    sim = load_config_from_dict({"display": {"model": "simulator"}}, base_dir=tmp_path)
+    # The V2 panel worked at 2 MHz under pwnagotchi; do not regress that.
+    assert v2.display.spi_max_speed_hz == 2_000_000
+    assert v3.display.spi_max_speed_hz == 4_000_000
+    assert sim.display.spi_max_speed_hz == 4_000_000
+
+
+def test_spi_max_speed_is_configurable(tmp_path):
+    config = load_config_from_dict(
+        {"display": {"model": "v2", "spi_max_speed_hz": 1000000}}, base_dir=tmp_path
+    )
+    assert config.display.spi_max_speed_hz == 1_000_000
+
+
+@pytest.mark.parametrize("value", [0, -1, "fast", True])
+def test_spi_max_speed_rejects_bad_values(tmp_path, value):
+    with pytest.raises(ConfigError, match="spi_max_speed_hz"):
+        load_config_from_dict(
+            {"display": {"model": "v2", "spi_max_speed_hz": value}}, base_dir=tmp_path
+        )
+
+
+def test_safe_dict_includes_spi_speed(tmp_path):
+    config = load_config_from_dict({"display": {"model": "v2"}}, base_dir=tmp_path)
+    assert config.safe_dict()["display"]["spi_max_speed_hz"] == 2_000_000

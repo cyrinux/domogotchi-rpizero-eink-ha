@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import socket
+import sys
 import threading
+import types
 from pathlib import Path
 
+from domogotchi import diagnostics
 from domogotchi.config.loader import load_config_from_dict
 from domogotchi.diagnostics import run_diagnostics
 
@@ -87,3 +90,72 @@ def test_state_path_is_created(tmp_path):
     state = next(check for check in checks if check.name == "Runtime state")
     assert state.ok
     assert Path(config.state_file).parent.is_dir()
+
+
+def waveshare_config(tmp_path, model="v2"):
+    return load_config_from_dict(
+        {
+            "device": {"persist_runtime": False},
+            "display": {"model": model},
+            "mqtt": {"enabled": False},
+        },
+        base_dir=tmp_path,
+    )
+
+
+def test_waveshare_diagnostics_report_gpiochip_and_pin_factory(tmp_path):
+    checks = run_diagnostics(waveshare_config(tmp_path), check_mqtt=False)
+    by_name = {check.name: check for check in checks}
+    assert "GPIO chip" in by_name
+    assert "Pin factory" in by_name
+    assert "lgpio working directory" in by_name
+    # On a desktop / CI runner without a panel these are informational: a
+    # WARN must never be reported as FAIL, since the app runs headless.
+    assert by_name["GPIO chip"].status in {"OK", "WARN"}
+    # LG_WD is usually unset outside systemd/containers; the check then reports
+    # the default RuntimeDirectory, which an unprivileged CI user cannot own.
+    assert by_name["lgpio working directory"].status in {"OK", "WARN"}
+
+
+def test_diagnostics_reports_the_configured_spi_speed(tmp_path):
+    checks = run_diagnostics(waveshare_config(tmp_path), check_mqtt=False)
+    by_name = {check.name: check for check in checks}
+    assert "2000000" in by_name["SPI device"].detail
+
+
+def test_lgpio_working_directory_check_uses_lg_wd(tmp_path, monkeypatch):
+    monkeypatch.setenv("LG_WD", str(tmp_path))
+    checks = run_diagnostics(waveshare_config(tmp_path), check_mqtt=False)
+    check = next(item for item in checks if item.name == "lgpio working directory")
+    assert check.ok
+    assert str(tmp_path) in check.detail
+
+
+def test_lgpio_working_directory_warns_when_unwritable(tmp_path, monkeypatch):
+    missing = tmp_path / "missing" / "lgwd"
+    monkeypatch.setenv("LG_WD", str(missing))
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(diagnostics.Path, "mkdir", refuse)
+    checks = run_diagnostics(waveshare_config(tmp_path), check_mqtt=False)
+    check = next(item for item in checks if item.name == "lgpio working directory")
+    assert check.status == "WARN"
+    assert str(missing) in check.detail
+
+
+def test_gpio_check_skips_when_no_gpio_device(monkeypatch):
+    monkeypatch.setattr(diagnostics.Path, "exists", lambda self: False)
+    check = diagnostics._check_gpiochip()
+    assert check.status == "WARN"
+    assert "gpiochip" in check.detail
+
+
+def test_pin_factory_check_reports_override(monkeypatch):
+    monkeypatch.setenv("GPIOZERO_PIN_FACTORY", "lgpio")
+    fake = types.ModuleType("gpiozero")
+    monkeypatch.setitem(sys.modules, "gpiozero", fake)
+    check = diagnostics._check_pin_factory()
+    assert "GPIOZERO_PIN_FACTORY=lgpio" in check.detail
+    assert check.ok

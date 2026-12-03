@@ -12,8 +12,15 @@ from pathlib import Path
 from domogotchi.characters.registry import CharacterRegistry
 from domogotchi.config.model import Config
 from domogotchi.hardware.models import resolve_display_model
+from domogotchi.hardware.waveshare import describe_pin_factory
 from domogotchi.i18n import Translator
 from domogotchi.utils import local_timezone
+
+# gpiozero/lgpio write small notification pipes (".lgd-nfy*") into $LG_WD, so
+# the service's working directory must be writable.  The systemd unit and the
+# container set LG_WD=/run/domogotchi.
+LGPIO_WORKING_DIR = Path("/run/domogotchi")
+GPIO_CHIP_PATHS = (Path("/dev/gpiochip0"), Path("/dev/gpiomem"), Path("/dev/mem"))
 
 
 @dataclass(frozen=True)
@@ -82,20 +89,16 @@ def _check_waveshare(config: Config) -> list[Check]:
                 )
             )
     device = f"/dev/spidev{config.display.spi_bus}.{config.display.spi_device}"
+    spi_detail = f"{device} at {config.display.effective_spi_speed_hz} Hz"
     if Path(device).exists():
-        checks.append(Check("SPI device", "OK", device))
+        checks.append(Check("SPI device", "OK", spi_detail))
     else:
         checks.append(
-            Check("SPI device", "FAIL", f"{device} not found; enable SPI in raspi-config")
+            Check("SPI device", "FAIL", f"{spi_detail}; not found, enable SPI in raspi-config")
         )
-    gpio_access = any(Path(path).exists() for path in ("/dev/gpiomem", "/dev/mem"))
-    checks.append(
-        Check(
-            "GPIO access",
-            "OK" if gpio_access else "WARN",
-            "/dev/gpiomem" if gpio_access else "no GPIO device",
-        )
-    )
+    checks.append(_check_gpiochip())
+    checks.append(_check_pin_factory())
+    checks.append(_check_lgpio_workdir())
     groups = set(os.getgroups())
     try:
         import grp
@@ -116,6 +119,59 @@ def _check_waveshare(config: Config) -> list[Check]:
             )
         )
     return checks
+
+
+def _check_gpiochip() -> Check:
+    """Check that this process can open a GPIO character device.
+
+    `ProtectClock=true` (or a container without `--device /dev/gpiochip0`)
+    closes these devices to the service even when it is in the gpio group.
+    """
+    existing = [path for path in GPIO_CHIP_PATHS if path.exists()]
+    if not existing:
+        return Check(
+            "GPIO chip", "WARN", "no /dev/gpiochip0, /dev/gpiomem or /dev/mem on this host"
+        )
+    for path in existing:
+        if os.access(path, os.R_OK | os.W_OK):
+            return Check("GPIO chip", "OK", f"{path} is readable/writable")
+    return Check(
+        "GPIO chip",
+        "WARN",
+        f"{existing[0]} exists but is not accessible to this process "
+        "(group ownership, ProtectClock/PrivateDevices in the unit, or a missing "
+        "container --device)",
+    )
+
+
+def _check_pin_factory() -> Check:
+    """Report the gpiozero pin factory and how it was selected."""
+    override = os.environ.get("GPIOZERO_PIN_FACTORY")
+    try:
+        __import__("gpiozero")
+    except ImportError:
+        return Check("Pin factory", "FAIL", "gpiozero is not installed")
+    factory = describe_pin_factory()
+    detail = f"{factory}" + (f" (GPIOZERO_PIN_FACTORY={override})" if override else "")
+    if os.environ.get("LG_WD") is None:
+        detail += "; LG_WD is unset, so lgpio falls back to its default directory"
+    return Check("Pin factory", "OK", detail)
+
+
+def _check_lgpio_workdir() -> Check:
+    """lgpio needs a writable working directory for its notification pipes."""
+    path = Path(os.environ.get("LG_WD") or LGPIO_WORKING_DIR)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return Check("lgpio working directory", "WARN", f"cannot create {path}: {exc}")
+    if os.access(path, os.W_OK):
+        return Check("lgpio working directory", "OK", str(path))
+    return Check(
+        "lgpio working directory",
+        "WARN",
+        f"{path} is not writable; set LG_WD to a writable directory (RuntimeDirectory)",
+    )
 
 
 def _check_state_path(config: Config) -> Check:

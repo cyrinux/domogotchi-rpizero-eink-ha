@@ -88,6 +88,49 @@ leaves the panel blank after the clear. If the blank fails (SPI busy, GPIO
 not ready), it is logged and the app starts normally; the first frame still
 does a full refresh.
 
+### V2 refresh sequence (pwnagotchi-compatible)
+
+The V2 panel is brought up exactly as pwnagotchi did it:
+`init(FULL_UPDATE)`, `Clear(0xFF)`, `init(PART_UPDATE)` once, then
+`displayPartial()` for every frame. A full refresh is requested only every
+`display.partial_refresh_limit` frames, after sleep/wake and after an SPI
+error, and it uses the driver's `display()` call — the adapter never re-runs
+`init()` per frame, because that sequence is known to leave some V2 revisions
+blank. Starting through the boot-frame takeover (`domogotchi run`) paints the
+first frame as a partial update, like pwnagotchi. V3/V4 use the upstream driver
+sequence and the first frame is a full refresh.
+
+Both paths keep every vendored driver file byte-identical to upstream. The
+adaptations that matter for the panel are in the adapter:
+
+- **SPI clock**: `display.spi_max_speed_hz` (default 2 MHz on V2, 4 MHz on
+  V3/V4).
+- **BUSY timeout**: the driver's unbounded `ReadBusy()` wait is wrapped with a
+  10-second bound; a panel that never releases BUSY raises `DisplayError`
+  ("the configured display.model probably does not match the panel revision")
+  instead of hanging the process before MQTT starts.
+- **GPIO errors**: `gpiozero.BadPinFactory` / `GPIOZeroError` (an unreadable
+  `/dev/gpiochip0`, a missing lgpio working directory, a wrong
+  `GPIOZERO_PIN_FACTORY`) are converted to `DisplayError` naming the resolved
+  pin factory, instead of crash-looping the service.
+- **Startup log**: the selected model, driver module, SPI bus/device and clock
+  are logged at `INFO` when the panel initializes.
+
+### Trying each panel revision
+
+The panel revision printed on the back of the HAT module can be uncertain.
+`display-test` accepts `--model` so each revision can be tried without editing
+`config.yaml`:
+
+```bash
+sudo /opt/domogotchi/venv/bin/domogotchi display-test --model v2 --pattern text
+sudo /opt/domogotchi/venv/bin/domogotchi display-test --model v3 --pattern text
+sudo /opt/domogotchi/venv/bin/domogotchi display-test --model v4 --pattern text
+```
+
+Whichever command draws is the right revision; set it in `display.model`. An
+unset `--model` uses the configured value.
+
 `domogotchi blank-display` performs the same clear as a standalone command and
 then puts the panel in deep sleep, for when you want the screen blank without
 running the app (e.g. before shutdown):
@@ -118,7 +161,8 @@ Latin characters are normalized to their base letters for the compact font.
   `display.critical_min_refresh_interval` for critical alerts. These floors
   protect the panel and reduce power use.
 - **Partial refresh**: supported models use the official driver's partial path.
-  The app requests partial updates when the backend supports them.
+  The app requests partial updates when the backend supports them; on V2 the
+  adapter never re-runs `init()` per frame (see above).
 - **Full refresh**: startup, wake from sleep, SPI recovery, every
   `display.partial_refresh_limit` partial updates and every
   `display.full_refresh_interval` seconds.

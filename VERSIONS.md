@@ -122,3 +122,18 @@ last recorded activity in the logs is **2024-09-29 10:41 UTC**.
 - PiSugar 3 stays useful for battery telemetry; the host had `pisugar-server 1.7.1` with auth `pwnagotchi/pwnagotchi` — change it.
 - Secrets present in the backup (`/etc/pwnagotchi.env`, `/var/lib/pwnagotchi/id_rsa`, `.api-enrollment.json` JWT, PiSugar credentials) should be treated as compromised if the card was ever shared.
 
+## Display revision — decision for Domogotchi
+
+| Item | Value |
+|---|---|
+| Revision used by pwnagotchi | `waveshare_2` = Waveshare 2.13" **V2** (software LUT, 2 MHz SPI) |
+| Domogotchi `display.model` | `waveshare_2in13_v2` |
+| Domogotchi `display.spi_max_speed_hz` | `2000000` (V2 default; V3/V4 default to 4000000) |
+| Domogotchi `display.orientation` | `180` |
+| Status | **Assumed, not confirmed on hardware.** The sticker was not read; the revision is inferred from the pwnagotchi image (`.pyc` of `libs/waveshare/v2/waveshare.py`). |
+
+Confirm on the device with `domogotchi display-test --model v2` and repeat with
+`--model v3` / `--model v4`; whichever draws is the revision to keep in
+`/etc/domogotchi/config.yaml`. The boot sequence used for V2 is the pwnagotchi
+one (`init(FULL)`, `Clear(0xFF)`, `init(PART)`, then `displayPartial`), see
+[docs/display.md](docs/display.md).

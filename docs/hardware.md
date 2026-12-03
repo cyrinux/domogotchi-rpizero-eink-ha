@@ -20,8 +20,10 @@ installer uses the Debian `python3-pil`, `python3-yaml`, `python3-spidev`,
 `--system-site-packages` virtual environment, avoiding source builds on the
 original ARMv6 Zero.
 
-No Docker is required on the Pi. Bettercap, monitor mode and the Pwnagotchi
-operating system are not used.
+Docker is optional: the native installer is the simplest path, and the
+application can also run as a container image (like pwnagotchi did) so updates
+are a pull instead of a reflash — see [Docker](docker.md). Bettercap, monitor
+mode and the Pwnagotchi operating system are not used.
 
 ### Dependency availability (ARMv6)
 
@@ -32,7 +34,8 @@ operating system are not used.
 | PyYAML | `python3-yaml` apt | Avoids compiling the C extension |
 | Paho MQTT | `python3-paho-mqtt` apt or pure-Python pip package | No native extension |
 | spidev | `python3-spidev` apt | Optional hardware extra |
-| gpiozero | `python3-gpiozero` apt | Official driver GPIO layer |
+| gpiozero | `python3-gpiozero` apt | Official driver GPIO layer (lgpio factory) |
+| lgpio | `python3-lgpio` + `python3-rpi-lgpio` apt | gpiozero backend on Bookworm/Trixie |
 | RPi.GPIO | `python3-rpi.gpio` apt, optional | Buttons; install failure is non-fatal |
 | smbus2 | pip optional extra | Only for the experimental INA219 battery provider |
 
@@ -52,8 +55,16 @@ Pillow/PyYAML natively. This is the recommended path for the original Zero W.
 The official driver sources are vendored in
 `src/domogotchi/hardware/waveshare_epd/` with their MIT headers preserved. Only
 `epdconfig.py` was lightly adapted: hardware imports are lazy and the SPI
-bus/device number is configurable. Upstream:
-<https://github.com/waveshareteam/e-Paper>.
+bus/device/clock are configurable. Everything else (BUSY timeout, GPIO error
+mapping, refresh sequence) lives in the adapter, so the drivers stay
+byte-identical to upstream: <https://github.com/waveshareteam/e-Paper>.
+
+The reference unit for this project is a **Raspberry Pi Zero W Rev 1.1** with a
+**Waveshare 2.13" V2** panel (`display.model: waveshare_2in13_v2`,
+`orientation: 180`), which is the revision pwnagotchi drove at 2 MHz SPI
+(`VERSIONS.md`). The revision is assumed from the previous installation, not
+read from the sticker: confirm it by trying each revision with
+`domogotchi display-test --model v2|v3|v4`.
 
 ### Wiring and SPI
 
@@ -69,8 +80,34 @@ The standard Waveshare HAT uses these BCM pins:
 
 Enable SPI with `sudo raspi-config` (Interface Options → SPI → Yes) or the
 installer's idempotent `dtparam=spi=on` edit. Check `/dev/spidev0.0` exists.
-The service account must be in the `gpio` and `spi` groups; the installer does
-this.
+The service account must be in the `gpio`, `spi` and `i2c` groups; the installer
+does this.
+
+### GPIO access and lgpio
+
+On Raspberry Pi OS the official driver talks to GPIO through gpiozero, which
+must resolve to the **lgpio** pin factory; the `python3-rpi-lgpio` package
+provides the shim on Bookworm/Trixie kernels. lgpio needs:
+
+- the `GPIOZERO_PIN_FACTORY=lgpio` environment (the unit and installer set it),
+- a writable working directory for its notification pipes: `LG_WD`
+  (the unit sets `LG_WD=/run/domogotchi` with `RuntimeDirectory=domogotchi`),
+- access to `/dev/gpiochip0` (group `gpio`).
+
+Systemd's default device policy closes every device not explicitly allowed:
+`ProtectClock=true` (or `PrivateDevices=true`) silently closes
+`/dev/spidev0.0`, `/dev/gpiochip0` and `/dev/gpiomem`, which makes the panel
+stay blank. The shipped unit deliberately omits both; check with
+`systemctl show domogotchi -p DevicePolicy -p DeviceAllow`.
+
+### SPI clock
+
+| Revision | Default clock |
+| --- | --- |
+| V2 (`waveshare_2in13_v2`) | 2 MHz (pwnagotchi's working value) |
+| V3, V4 (`waveshare_2in13_v3`, `waveshare_2in13_v4`) | 4 MHz (upstream driver) |
+
+Override with `display.spi_max_speed_hz` if the panel shows corruption.
 
 ### Orientation
 

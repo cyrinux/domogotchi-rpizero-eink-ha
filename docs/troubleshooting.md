@@ -43,6 +43,36 @@ MQTT reachability. It never prints secrets.
   retries SPI errors. Check logs for `display refresh failed` and `display
   recovered`.
 
+### Diagnosing a blank panel on the service (not just as root)
+
+`display-test` run as root proves the panel and wiring; the service runs as the
+`domogotchi` user inside a systemd sandbox, which can still close the hardware.
+
+1. `journalctl -b -u domogotchi | grep -E 'initialized Waveshare|blank frame|pin factory'`.
+   The `initialized Waveshare display: model=… driver=… spi=… at … Hz` line
+   confirms which revision and driver the service actually uses.
+2. `systemctl show domogotchi -p DevicePolicy -p DeviceAllow`. Under the default
+   device policy (`DevicePolicy=auto`) `DeviceAllow=` entries *close* everything
+   else. `ProtectClock=true` adds `DeviceAllow=char-rtc r` implicitly, which
+   closes `/dev/spidev0.0`, `/dev/gpiochip0` and `/dev/gpiomem`. The shipped unit
+   no longer sets it; do not add `ProtectClock` or `PrivateDevices`.
+3. Look for `Unable to load any default pin factory`, `can not open gpiochip`
+   or `PinFactoryFallback`. The adapter now reports these as a `display:` error
+   with the pin factory name. Fixes: `Environment=GPIOZERO_PIN_FACTORY=lgpio`,
+   `Environment=LG_WD=/run/domogotchi` with `RuntimeDirectory=domogotchi`,
+   `python3-lgpio`/`python3-rpi-lgpio`, and the `gpio`/`spi`/`i2c` groups.
+   lgpio writes `.lgd-nfy*` pipes into `$LG_WD`; a read-only working directory
+   (`/opt/domogotchi`) breaks it.
+4. `domogotchi doctor` now checks `/dev/gpiochip0` access, the resolved gpiozero
+   pin factory and write access to the lgpio working directory.
+5. The panel BUSY pin never releasing gives
+   `panel BUSY pin did not release within 10s` after about ten seconds instead of
+   hanging forever — a strong hint that `display.model` is the wrong revision.
+   Try `domogotchi display-test --model v2|v3|v4`.
+6. If the panel works as root but not in the container, run the unit once with
+   `--privileged` (what pwnagotchi used) to separate driver problems from
+   device-access problems (see [Docker](docker.md)).
+
 ## Ghosting / faint partial updates
 
 E-paper panels accumulate ghosting. The app forces full refreshes after

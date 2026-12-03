@@ -25,8 +25,14 @@ from domogotchi.diagnostics import run_diagnostics
 from domogotchi.domain.emotion import ALL_EMOTIONS, Emotion, coerce_emotion
 from domogotchi.domain.notification import Notification, coerce_severity
 from domogotchi.hardware.base import DisplayError
-from domogotchi.hardware.models import resolve_display_model
-from domogotchi.hardware.waveshare import _DRIVER_MODULES, WaveshareDisplay, blank_boot_frame
+from domogotchi.hardware.models import default_spi_speed_hz, resolve_display_model
+from domogotchi.hardware.waveshare import (
+    EPDCONFIG_MODULE,
+    WaveshareDisplay,
+    blank_boot_frame,
+    driver_module_name,
+    load_driver_module,
+)
 from domogotchi.i18n import LocaleError, Translator
 from domogotchi.logging_utils import setup_logging
 from domogotchi.mqtt.payloads import build_discovery_payloads
@@ -116,6 +122,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--pattern",
         default="all",
         choices=["all", "border", "stripes", "checker", "text", "white", "black"],
+    )
+    display_test.add_argument(
+        "--model",
+        help="override display.model for this run (v2/v3/v4/simulator or a full key), "
+        "so each panel revision can be tried without editing config.yaml",
     )
     display_test.add_argument("--output-dir", help="save simulator/pattern PNGs here")
 
@@ -454,7 +465,23 @@ def _render_command(config: Config, args) -> int:
 
 
 def _display_test(config: Config, args) -> int:
+    if getattr(args, "model", None):
+        try:
+            model = resolve_display_model(args.model)
+        except ValueError as exc:
+            raise ConfigError("display.model", str(exc)) from exc
+        display_config = replace(config.display, model=model.key)
+        if model.key != config.display.model:
+            display_config = replace(
+                display_config, spi_max_speed_hz=default_spi_speed_hz(model.key)
+            )
+        config = replace(config, display=display_config)
     info = resolve_display_model(config.display.model)
+    print(
+        f"display model: {info.key} (driver {driver_module_name(info.key)}), "
+        f"SPI {config.display.spi_bus}.{config.display.spi_device} at "
+        f"{config.display.effective_spi_speed_hz} Hz"
+    )
     patterns = (
         ["border", "stripes", "checker", "text", "white", "black"]
         if args.pattern == "all"
@@ -534,18 +561,19 @@ def _blank_for_run(config: Config, app: Application) -> None:
     if not isinstance(display, WaveshareDisplay):
         return
     info = resolve_display_model(config.display.model)
-    epd_module = importlib.import_module(_DRIVER_MODULES[info.key])
+    epd_module = load_driver_module(info.key)
     result = blank_boot_frame(
         epd_module,
         info,
         spi_bus=config.display.spi_bus,
         spi_device=config.display.spi_device,
+        spi_speed_hz=config.display.effective_spi_speed_hz,
         reuse=True,
     )
     if not result.reusable:
         LOG.warning("startup blank frame: %s", result.detail)
         return
-    epdconfig = importlib.import_module("domogotchi.hardware.waveshare_epd.epdconfig")
+    epdconfig = importlib.import_module(EPDCONFIG_MODULE)
     display.take_over_boot_frame(epd_module.EPD(), epdconfig)
     LOG.info("startup blank frame: %s", result.detail)
 
@@ -555,12 +583,13 @@ def _blank_display(config: Config, args) -> int:
     if info.driver == "simulated":
         print("simulator model selected; nothing to blank")
         return 0
-    epd_module = importlib.import_module(_DRIVER_MODULES[info.key])
+    epd_module = load_driver_module(info.key)
     result = blank_boot_frame(
         epd_module,
         info,
         spi_bus=config.display.spi_bus,
         spi_device=config.display.spi_device,
+        spi_speed_hz=config.display.effective_spi_speed_hz,
         delay_s=max(0.0, float(args.settle)),
     )
     print(f"display {info.label}: {result.detail}")

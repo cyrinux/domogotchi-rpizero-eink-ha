@@ -39,7 +39,11 @@ from domogotchi.config.model import (
 )
 from domogotchi.domain.emotion import coerce_emotion
 from domogotchi.domain.scene import Scene
-from domogotchi.hardware.models import VALID_ORIENTATIONS, resolve_display_model
+from domogotchi.hardware.models import (
+    VALID_ORIENTATIONS,
+    default_spi_speed_hz,
+    resolve_display_model,
+)
 from domogotchi.health.categories import (
     DEFAULT_HEALTH_THRESHOLDS,
     DEFAULT_HEALTH_WEIGHTS,
@@ -256,6 +260,7 @@ _DISPLAY_KEYS = {
     "height",
     "spi_bus",
     "spi_device",
+    "spi_max_speed_hz",
     "min_refresh_interval",
     "critical_min_refresh_interval",
     "full_refresh_interval",
@@ -415,6 +420,14 @@ def _parse_display(data: Mapping[str, Any]) -> DisplayConfig:
     )
     if partial_limit < 1:
         raise ConfigError("display.partial_refresh_limit", "must be at least 1")
+    spi_max_speed_hz = _optional_integer(data.get("spi_max_speed_hz"), "display.spi_max_speed_hz")
+    if spi_max_speed_hz is None:
+        spi_max_speed_hz = default_spi_speed_hz(info.key)
+    elif not 100_000 <= spi_max_speed_hz <= 20_000_000:
+        raise ConfigError(
+            "display.spi_max_speed_hz",
+            "must be between 100000 and 20000000 (Hz); the V2 panel is reliable at 2000000",
+        )
     return DisplayConfig(
         model=info.key,
         orientation=orientation,
@@ -422,6 +435,7 @@ def _parse_display(data: Mapping[str, Any]) -> DisplayConfig:
         height=height,
         spi_bus=_integer(data.get("spi_bus"), "display.spi_bus", 0),
         spi_device=_integer(data.get("spi_device"), "display.spi_device", 0),
+        spi_max_speed_hz=spi_max_speed_hz,
         min_refresh_interval=_non_negative(
             data.get("min_refresh_interval"), "display.min_refresh_interval", 15.0
         ),

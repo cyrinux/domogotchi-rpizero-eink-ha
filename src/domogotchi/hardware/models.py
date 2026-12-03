@@ -85,6 +85,23 @@ DISPLAY_ALIASES = {
 
 VALID_ORIENTATIONS = (0, 90, 180, 270)
 
+# Default SPI clock for each panel revision.  Pwnagotchi drove the V2 panel at
+# 2 MHz; V3/V4 (and the upstream driver defaults) use 4 MHz.  Kept here rather
+# than in `DisplayConfig` so `config/loader.py` can fall back to it without an
+# import cycle.
+DEFAULT_SPI_SPEED_HZ: dict[str, int] = {
+    "waveshare_2in13_v2": 2_000_000,
+    "waveshare_2in13_v3": 4_000_000,
+    "waveshare_2in13_v4": 4_000_000,
+    "simulator": 4_000_000,
+}
+
+
+def default_spi_speed_hz(model: str) -> int:
+    """SPI clock in Hz used when ``display.spi_max_speed_hz`` is not set."""
+    key = DISPLAY_ALIASES.get(str(model).strip().lower(), str(model).strip().lower())
+    return DEFAULT_SPI_SPEED_HZ.get(key, 4_000_000)
+
 
 def resolve_display_model(model: str) -> DisplayInfo:
     key = str(model).strip().lower()

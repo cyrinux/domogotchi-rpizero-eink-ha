@@ -105,6 +105,7 @@ Runtime persistence never stores one-shot notifications or temporary messages.
 | `orientation` | 0/90/180/270 | `0` | Degrees counter-clockwise applied to the logical frame. |
 | `width`, `height` | int | model/default | Simulator-only overrides (32–1024). Not allowed for real panels. |
 | `spi_bus`, `spi_device` | int | `0`, `0` | Official driver SPI selection. |
+| `spi_max_speed_hz` | int | `2000000` (V2), `4000000` (V3/V4) | SPI clock (100000–20000000). Lower it if the panel shows corruption. |
 | `min_refresh_interval` | seconds | `15` | Minimum normal refresh interval. |
 | `critical_min_refresh_interval` | seconds | `2` | Floor for critical notifications. |
 | `full_refresh_interval` | seconds | `86400` | Periodic full refresh to reduce ghosting. |

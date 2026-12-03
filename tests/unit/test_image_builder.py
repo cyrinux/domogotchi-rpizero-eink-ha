@@ -230,7 +230,126 @@ def test_firstboot_installs_and_enables_ssh():
     assert "ssh" in builder and "::/ssh" in builder  # Pi OS marker file
     # Firstboot must enable sshd independently of the boot marker, which is
     # deleted once provisioning succeeds.
-    assert 'if [ "${SSH_ENABLED:-1}" = "1" ]; then' in script
+    assert 'if [ "$SSH_ENABLED" = "1" ]; then' in script
     assert "apt-get install -y -qq openssh-server" in script
     assert "systemctl enable ssh.service" in script
     assert "systemctl unmask ssh.service ssh.socket" in script
+
+
+def test_firstboot_never_expands_undefined_variables():
+    """`APP_USER` was undefined and broke firstboot under `set -u`."""
+    import re
+
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+    # Every expansion must have a default or be defined earlier in the file;
+    # APP_USER specifically is never defined on a fresh Pi OS image.
+    assert "$APP_USER" not in code
+    assert "install -m 0640 -o root -g root" in script
+    # A self-check guard so an unbound variable cannot silently abort firstboot
+    # again (the failure must be logged and fail fast, not leave systemd.run).
+    assert 'set -u; : "${!name}"' in script
+    assert re.search(r"^set -euo pipefail$", script, re.MULTILINE)
+
+
+def test_firstboot_requires_a_provisioned_image():
+    """A generic (credential-free) image must refuse to provision."""
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    marker = "domogotchi-provisioned"
+    assert marker in script
+    # Checked before the credential env file is sourced / any install happens.
+    assert script.index(marker) < script.index('. "$PROV_ENV"')
+    assert "not provisioned" in script
+
+
+def test_firstboot_deploys_the_container_tarball_when_present():
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    assert 'CONTAINER_TAR="${BOOT_DIR}/domogotchi-image.tar.gz"' in script
+    assert "docker load" in script
+    assert "INSTALL_ARGS=(--docker --no-start)" in script
+    # The legacy source payload must still work for source-based images.
+    assert 'PAYLOAD="${BOOT_DIR}/domogotchi-payload.tar.gz"' in script
+
+
+def test_firstboot_fails_fast_but_keeps_the_retry_hook():
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    failure = script[script.index("fail()") : script.index("cleanup_boot_secrets() {")]
+    failure_code = "\n".join(
+        line for line in failure.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert failure_code
+    # A failure keeps systemd.run= so the next boot retries, and must not exit
+    # with status 0 (which would trigger systemd.run_success_action=reboot).
+    assert "exit 1" in failure
+    assert "systemd.run=" not in failure_code
+    assert "sed -i" not in failure_code
+
+
+def test_firstboot_unbound_guard_runs_after_script_defaults(tmp_path):
+    """The guard must not trip on names the script initialises itself."""
+    script = (ROOT / "scripts" / "image-firstboot.sh").read_text(encoding="utf-8")
+    guard = script.index("for name in \\")
+    defaults = script.index("SSH_ENABLED=1")
+    assert defaults < guard
+    # Smoke-test in a stub root with `bash -u`: no marker, so the script must
+    # refuse with an actionable message and a non-zero status, never abort on
+    # an unbound variable and never reboot.
+    stub = tmp_path / "firstboot.sh"
+    boot = tmp_path / "boot"
+    boot.mkdir()
+    stub.write_text(
+        script.replace("if [ -d /boot/firmware ]; then", "if true; then").replace(
+            "  BOOT_DIR=/boot/firmware", f"  BOOT_DIR={boot}"
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(["bash", "-u", str(stub)], capture_output=True, text=True, check=False)
+    assert result.returncode == 1
+    assert "not provisioned" in result.stdout
+    assert "unbound variable" not in result.stdout
+    assert "REBOOT" not in result.stdout
+
+
+def test_provision_config_helper_requires_an_explicit_display_model(tmp_path):
+    """No silent V4 default: the operator must state the HAT revision."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PROV_")}
+    env["PROV_OUTPUT"] = str(tmp_path / "provision.yaml")
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "render_provision_config.py")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "PROV_DISPLAY_MODEL" in result.stderr
+    assert not (tmp_path / "provision.yaml").exists()
+
+
+def test_provision_config_helper_normalises_model_aliases(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PROV_")}
+    env.update({"PROV_OUTPUT": str(tmp_path / "provision.yaml"), "PROV_DISPLAY_MODEL": "V2"})
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "render_provision_config.py")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    config = load_config(tmp_path / "provision.yaml")
+    assert config.display.model == "waveshare_2in13_v2"
+    assert config.display.spi_max_speed_hz == 2_000_000
+
+
+def test_provision_config_helper_rejects_unknown_model(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PROV_")}
+    env.update({"PROV_OUTPUT": str(tmp_path / "provision.yaml"), "PROV_DISPLAY_MODEL": "v9"})
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "render_provision_config.py")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0

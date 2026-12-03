@@ -20,7 +20,9 @@ device:
   state_file: /var/lib/domogotchi/runtime.json
 
 display:
-  model: waveshare_2in13_v4   # v2, v3 or v4 (aliases accepted)
+  model: waveshare_2in13_v2   # REQUIRED: v2, v3 or v4 must match the HAT revision
+                              # (check with: domogotchi display-test --model v2|v3|v4)
+  # spi_max_speed_hz: 2000000 # default: 2 MHz on V2, 4 MHz on V3/V4
   orientation: 180            # 0, 90, 180, 270 degrees counter-clockwise
   min_refresh_interval: 15    # seconds between normal refreshes
   critical_min_refresh_interval: 2

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +12,7 @@ from PIL import Image
 from domogotchi.config.loader import load_config_from_dict
 from domogotchi.hardware import waveshare
 from domogotchi.hardware.base import DisplayError
+from domogotchi.hardware.models import default_spi_speed_hz
 
 
 class FakeDriver:
@@ -50,7 +53,9 @@ def fake_driver(monkeypatch):
     driver = FakeDriver()
     driver_module = SimpleNamespace(EPD=lambda: driver)
     epdconfig = SimpleNamespace(
-        configure_spi=lambda bus, device: driver.calls.append(("spi", bus, device))
+        configure_spi=lambda bus, device, max_speed_hz=None: driver.calls.append(
+            ("spi", bus, device)
+        )
     )
     import importlib
 
@@ -160,36 +165,19 @@ def test_spi_error_recovery(fake_driver):
     assert any(call[0] == "init" for call in fake_driver.calls)
 
 
-def test_v2_init_and_display_sequence(fake_driver):
-    monkeypatch = pytest.MonkeyPatch()
-    try:
-        import importlib
-
-        real_import = importlib.import_module
-
-        def fake_import(name, package=None):
-            if name.endswith("epdconfig"):
-                return SimpleNamespace(configure_spi=lambda bus, device: None)
-            if name == "fake-waveshare-v2":
-                return SimpleNamespace(EPD=lambda: fake_driver)
-            return real_import(name, package)
-
-        monkeypatch.setattr(waveshare.importlib, "import_module", fake_import)
-        monkeypatch.setitem(waveshare._DRIVER_MODULES, "waveshare_2in13_v2", "fake-waveshare-v2")
-        display = make_display("v2", partial_limit=80)
-        display.initialize()
-        assert ("init", 0) in fake_driver.calls
-        assert ("init", 1) in fake_driver.calls
-        fake_driver.calls.clear()
-        display.display(image(), partial=True)
-        assert ("init", 0) in fake_driver.calls  # first frame full
-        assert ("display",) in [(call[0],) for call in fake_driver.calls]
-        assert ("init", 1) in fake_driver.calls  # restore partial LUT
-        fake_driver.calls.clear()
-        display.display(image(), partial=True)
-        assert [call[0] for call in fake_driver.calls] == ["getbuffer", "displayPartial"]
-    finally:
-        monkeypatch.undo()
+def test_v2_init_and_display_sequence(fake_driver, monkeypatch):
+    """Pwnagotchi sequence: one init(FULL)/Clear/init(PART), then displayPartial."""
+    _use_v2(monkeypatch, fake_driver)
+    display = make_display("v2", partial_limit=80)
+    display.initialize()
+    assert ("init", 0) in fake_driver.calls
+    assert ("clear", 0xFF) in fake_driver.calls
+    assert ("init", 1) in fake_driver.calls
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    # No per-frame re-init.  A fresh start (not a boot-frame takeover) still
+    # paints its first frame as a full refresh, with displayPartial afterwards.
+    assert [call[0] for call in fake_driver.calls] == ["getbuffer", "display"]
 
 
 def test_orientation_90_passes_portrait_buffer(fake_driver):
@@ -250,7 +238,8 @@ def test_blank_boot_frame_v2_restores_partial_lut(fake_driver):
     fake_driver.calls.clear()
     waveshare.blank_boot_frame(epd_module, info, reuse=True)
     # Reuse path rewrites the partial LUT registers instead of a second init,
-    # which would re-assert the full-update window and can blank the panel.
+    # and it must not patch ReadBusy with a timeout on the fake driver's
+    # behalf before the adapter sees it.
     assert [call[0] for call in fake_driver.calls] == ["spi", "init", "clear", "clear"]
     assert ("init", 1) not in fake_driver.calls
 
@@ -277,7 +266,7 @@ def test_display_takes_over_boot_frame(fake_driver):
     assert fake_driver.calls == []
     display.display(image(), partial=True)
     assert ("init",) not in fake_driver.calls  # init is only reached through display()
-    assert ("display",) in [(call[0],) for call in fake_driver.calls]
+    assert [call[0] for call in fake_driver.calls] == ["getbuffer", "displayPartial"]
 
 
 def test_sleep_after_boot_frame_already_asleep_still_releases(fake_driver):
@@ -296,3 +285,305 @@ def test_sleep_after_boot_frame_already_asleep_still_releases(fake_driver):
     driver.calls.clear()
     display.sleep()
     assert display._initialized is False
+
+
+# ---------------------------------------------------------------------------
+# V2 (pwnagotchi-compatible) sequence
+# ---------------------------------------------------------------------------
+
+
+def _use_v2(monkeypatch, driver):
+    """Point the V2 driver key at a module factory returning ``driver``."""
+
+    real_import = importlib.import_module
+
+    def fake_import(name, package=None):
+        if name == "fake-waveshare-v2":
+            return SimpleNamespace(EPD=lambda: driver)
+        return real_import(name, package)
+
+    monkeypatch.setattr(waveshare.importlib, "import_module", fake_import)
+    monkeypatch.setitem(waveshare._DRIVER_MODULES, "waveshare_2in13_v2", "fake-waveshare-v2")
+    return driver
+
+
+def test_v2_first_frame_never_reinits_after_takeover(fake_driver, monkeypatch):
+    """Pwnagotchi paints its first frame with displayPartial; never re-init."""
+    _use_v2(monkeypatch, fake_driver)
+    display = make_display("v2")
+    epdconfig = SimpleNamespace(configure_spi=lambda bus, device: None)
+    display.take_over_boot_frame(fake_driver, epdconfig)
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    assert [call[0] for call in fake_driver.calls] == ["getbuffer", "displayPartial"]
+
+
+def test_v2_first_frame_does_clear_on_a_fresh_start(fake_driver, monkeypatch):
+    """A fresh start paints a full refresh, but never by re-running init()."""
+    _use_v2(monkeypatch, fake_driver)
+    display = make_display("v2")
+    display.initialize()
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    # init(FULL)/Clear is the adapter's own bring-up, not a per-frame reset;
+    # a full frame uses display(), which is the official full-refresh path.
+    assert not any(call[0] == "init" for call in fake_driver.calls)
+    assert ("clear", 0xFF) not in fake_driver.calls
+    assert [call[0] for call in fake_driver.calls] == ["getbuffer", "display"]
+
+
+def test_v2_initialize_is_init_full_clear_init_partial(fake_driver, monkeypatch):
+    _use_v2(monkeypatch, fake_driver)
+    display = make_display("v2")
+    display.initialize()
+    assert fake_driver.calls == [
+        ("spi", 0, 0),
+        ("init", 0),
+        ("clear", 0xFF),
+        ("init", 1),
+    ]
+    display.close()
+
+
+def test_v2_full_refresh_every_partial_refresh_limit(fake_driver, monkeypatch):
+    _use_v2(monkeypatch, fake_driver)
+    display = make_display("v2", partial_limit=2)
+    display.initialize()
+    fake_driver.calls.clear()
+    names = []
+    display.display(image(), partial=True)
+    names.append([call[0] for call in fake_driver.calls])
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    names.append([call[0] for call in fake_driver.calls])
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    names.append([call[0] for call in fake_driver.calls])
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    names.append([call[0] for call in fake_driver.calls])
+    assert names[0] == ["getbuffer", "display"]
+    assert names[3] == ["getbuffer", "display"]
+    # No re-init after a full refresh either.
+    assert all("init" not in calls and "clear" not in calls for calls in names)
+
+
+def test_v2_wake_after_sleep_uses_full_refresh(fake_driver, monkeypatch):
+    _use_v2(monkeypatch, fake_driver)
+    display = make_display("v2")
+    display.initialize()
+    display.display(image(), partial=True)
+    display.sleep()
+    fake_driver.calls.clear()
+    display.display(image(), partial=True)
+    names = [call[0] for call in fake_driver.calls]
+    # A fresh hardware bring-up is required after deep sleep, and the first
+    # frame must be a full refresh.
+    assert names[0] == "spi"
+    assert "init" in names
+    assert names[-1] == "display"
+
+
+# ---------------------------------------------------------------------------
+# Busy timeout
+# ---------------------------------------------------------------------------
+
+
+class StuckBusyDriver(FakeDriver):
+    """A driver whose BUSY pin never releases (wrong panel revision)."""
+
+    def __init__(self):
+        super().__init__()
+        self.read_busy_calls = 0
+
+    def ReadBusy(self):
+        self.read_busy_calls += 1
+        raise AssertionError("the unbounded ReadBusy must never be used")
+
+
+class SlowBusyDriver(FakeDriver):
+    def __init__(self, *, stuck):
+        super().__init__()
+        self.stuck = stuck
+        self.reads = 0
+
+    def digital_read(self, pin):
+        self.reads += 1
+        if self.stuck:
+            return 1
+        return 1 if self.reads < 4 else 0
+
+    def delay_ms(self, ms):
+        pass
+
+    def ReadBusy(self):
+        self.reads += 1  # never called: the adapter patches it
+
+
+def test_stuck_busy_pin_raises_display_error(monkeypatch):
+    driver = SlowBusyDriver(stuck=True)
+    driver.busy_pin = 24
+    with pytest.raises(DisplayError) as excinfo:
+        waveshare.run_with_busy_timeout(driver, timeout_s=0.0)
+    assert "busy" in str(excinfo.value).lower()
+
+
+def test_releasing_busy_pin_returns(monkeypatch):
+    driver = SlowBusyDriver(stuck=False)
+    driver.busy_pin = 24
+    waveshare.run_with_busy_timeout(driver, timeout_s=10.0)
+    assert driver.reads == 4
+
+
+def test_busy_timeout_uses_monotonic_clock(monkeypatch):
+    now = [0.0]
+    driver = SlowBusyDriver(stuck=True)
+    driver.busy_pin = 24
+    driver.delay_ms = lambda ms: now.__setitem__(0, now[0] + ms / 1000.0)
+    monkeypatch.setattr(waveshare.time, "monotonic", lambda: now[0])
+    with pytest.raises(DisplayError):
+        waveshare.run_with_busy_timeout(driver, timeout_s=1.0)
+    assert 1.0 <= now[0] < 2.0
+
+
+def test_initialize_patches_read_busy_with_timeout(fake_driver):
+    display = make_display()
+    display.initialize()
+    assert getattr(fake_driver.ReadBusy, waveshare._BUSY_TIMEOUT_MARKER, False)
+
+
+def test_driver_files_stay_byte_identical_to_vendor():
+    """The vendored Waveshare files are never edited to add a timeout."""
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "domogotchi"
+        / "hardware"
+        / "waveshare_epd"
+        / "epd2in13_V2.py"
+    ).read_text(encoding="utf-8")
+    assert "monotonic" not in source
+    assert "timeout" not in source.lower()
+
+
+# ---------------------------------------------------------------------------
+# GPIO errors
+# ---------------------------------------------------------------------------
+
+
+class BadPinFactory(ImportError):
+    """Mirror of gpiozero.exc.BadPinFactory (an ImportError subclass)."""
+
+
+class GPIOZeroError(RuntimeError):
+    """Mirror of gpiozero.exc.GPIOZeroError."""
+
+
+def make_gpio_raising(monkeypatch, exc):
+    """Patch the driver's GPIO layer so creating LEDs raises ``exc``."""
+
+    def fail():
+        raise exc
+
+    module = SimpleNamespace(EPD=fail)
+    monkeypatch.setitem(waveshare._DRIVER_MODULES, "waveshare_2in13_v4", "gpio-failing-driver")
+    import importlib
+
+    real_import = importlib.import_module
+
+    def fake_import(name, package=None):
+        if name.endswith("epdconfig"):
+            return SimpleNamespace(configure_spi=lambda bus, device, max_speed_hz=None: None)
+        if name == "gpio-failing-driver":
+            return module
+        return real_import(name, package)
+
+    monkeypatch.setattr(waveshare.importlib, "import_module", fake_import)
+
+
+def test_bad_pin_factory_becomes_display_error(monkeypatch):
+    make_gpio_raising(monkeypatch, BadPinFactory("Unable to load any default pin factory"))
+    display = make_display()
+    with pytest.raises(DisplayError) as excinfo:
+        display.initialize()
+    message = str(excinfo.value)
+    assert "pin factory" in message.lower()
+    assert "BadPinFactory" in message
+
+
+def test_gpiozero_error_becomes_display_error(monkeypatch):
+    make_gpio_raising(monkeypatch, GPIOZeroError("can not open gpiochip"))
+    display = make_display()
+    with pytest.raises(DisplayError) as excinfo:
+        display.initialize()
+    message = str(excinfo.value)
+    assert "gpiochip" in message
+    assert "GPIOZeroError" in message
+
+
+def test_blank_boot_frame_reports_pin_factory_failure(monkeypatch):
+    import importlib
+
+    make_gpio_raising(monkeypatch, BadPinFactory("Unable to load any default pin factory"))
+    epd_module = SimpleNamespace(EPD=lambda: _raise(BadPinFactory("boom")))
+    result = waveshare.blank_boot_frame(
+        epd_module, SimpleNamespace(key="waveshare_2in13_v4"), reuse=True
+    )
+    assert result.blanked is False and result.reusable is False
+    assert "BadPinFactory" in result.detail
+    _ = importlib
+
+
+def _raise(exc):
+    raise exc
+
+
+# ---------------------------------------------------------------------------
+# SPI speed
+# ---------------------------------------------------------------------------
+
+
+def test_spi_speed_defaults_to_2mhz_for_v2_and_4mhz_otherwise():
+    assert default_spi_speed_hz("waveshare_2in13_v2") == 2_000_000
+    assert default_spi_speed_hz("waveshare_2in13_v3") == 4_000_000
+    assert default_spi_speed_hz("waveshare_2in13_v4") == 4_000_000
+    assert default_spi_speed_hz("simulator") == 4_000_000
+
+
+def test_display_passes_configured_spi_speed(fake_driver, monkeypatch):
+    display = make_display("v4")
+    seen = {}
+    epdconfig = SimpleNamespace(
+        configure_spi=lambda bus, device, max_speed_hz=None: seen.update(
+            bus=bus, device=device, max_speed_hz=max_speed_hz
+        )
+    )
+    import importlib
+
+    real_import = importlib.import_module
+
+    def fake_import(name, package=None):
+        if name.endswith("epdconfig"):
+            return epdconfig
+        return real_import(name, package)
+
+    monkeypatch.setattr(waveshare.importlib, "import_module", fake_import)
+    display.initialize()
+    assert seen == {"bus": 0, "device": 0, "max_speed_hz": 4_000_000}
+    display.close()
+
+
+def test_logs_selected_model_and_driver(fake_driver, caplog):
+    display = make_display("v4")
+    with caplog.at_level("INFO"):
+        display.initialize()
+    assert "model=waveshare_2in13_v4" in caplog.text
+    assert "driver=" in caplog.text
+    assert "spi=0.0 at 4000000 Hz" in caplog.text
+    display.close()
+
+
+def test_boot_frame_takeover_also_patches_busy_timeout(fake_driver):
+    display = make_display()
+    display.take_over_boot_frame(fake_driver, SimpleNamespace(configure_spi=lambda *a: None))
+    assert getattr(fake_driver.ReadBusy, waveshare._BUSY_TIMEOUT_MARKER, False)

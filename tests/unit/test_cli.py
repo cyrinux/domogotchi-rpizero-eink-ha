@@ -123,3 +123,69 @@ def test_blank_display_simulator_is_noop(capsys):
 def test_invalid_config_exits_nonzero(capsys):
     assert main(["validate-config", "--config", "/does/not/exist.yaml"]) == 2
     assert "not found" in capsys.readouterr().err
+
+
+def test_display_test_model_override_selects_the_right_driver(tmp_path, capsys, monkeypatch):
+    """--model lets each panel revision be tried without editing the config."""
+    from domogotchi import cli
+
+    seen = {}
+
+    class RecordingDisplay:
+        def __init__(self, config):
+            seen["model"] = config.display.model
+
+        def initialize(self):
+            seen["initialized"] = True
+
+        def display(self, image, partial=True):
+            seen.setdefault("frames", []).append(image.size)
+
+        def close(self):
+            seen["closed"] = True
+
+    monkeypatch.setattr(cli, "WaveshareDisplay", RecordingDisplay)
+    result = main(
+        [
+            "display-test",
+            "--config",
+            str(ROOT / "examples/config.yaml"),
+            "--model",
+            "v2",
+            "--pattern",
+            "border",
+        ]
+    )
+    assert result == 0
+    assert seen["model"] == "waveshare_2in13_v2"
+    assert seen["initialized"] and seen["closed"]
+    assert seen["frames"] == [(250, 122)]
+
+
+def test_display_test_rejects_unknown_model(capsys):
+    assert (
+        main(["display-test", "--model", "nope", "--config", str(ROOT / "examples/config.yaml")])
+        == 2
+    )
+    assert "display.model" in capsys.readouterr().err
+
+
+def test_display_test_model_with_simulator_writes_patterns(tmp_path, capsys):
+    out_dir = tmp_path / "patterns-v3"
+    assert (
+        main(
+            [
+                "display-test",
+                "--config",
+                str(ROOT / "examples/config.yaml"),
+                "--model",
+                "simulator",
+                "--pattern",
+                "text",
+                "--output-dir",
+                str(out_dir),
+            ]
+        )
+        == 0
+    )
+    assert (out_dir / "display-test-text.png").is_file()

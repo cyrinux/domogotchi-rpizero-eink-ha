@@ -8,7 +8,7 @@ from typing import Any, Mapping, Optional
 
 from domogotchi.domain.emotion import Emotion
 from domogotchi.domain.scene import Scene
-from domogotchi.hardware.models import DisplayInfo, resolve_display_model
+from domogotchi.hardware.models import DisplayInfo, default_spi_speed_hz, resolve_display_model
 from domogotchi.rules.model import RuleConfig
 
 
@@ -41,6 +41,9 @@ class DisplayConfig:
     height: Optional[int] = None
     spi_bus: int = 0
     spi_device: int = 0
+    # None means "use DEFAULT_SPI_SPEED_HZ for this panel revision" (2 MHz on
+    # the V2 panel, 4 MHz otherwise).  The loader always fills this in.
+    spi_max_speed_hz: Optional[int] = None
     min_refresh_interval: float = 15.0
     critical_min_refresh_interval: float = 2.0
     full_refresh_interval: float = 86400.0
@@ -61,6 +64,10 @@ class DisplayConfig:
     @property
     def effective_height(self) -> int:
         return int(self.height or self.info.height)
+
+    @property
+    def effective_spi_speed_hz(self) -> int:
+        return int(self.spi_max_speed_hz or default_spi_speed_hz(self.info.key))
 
     @property
     def is_simulator(self) -> bool:
@@ -263,6 +270,7 @@ class Config:
                 "orientation": self.display.orientation,
                 "width": self.display.effective_width,
                 "height": self.display.effective_height,
+                "spi_max_speed_hz": self.display.effective_spi_speed_hz,
                 "min_refresh_interval": self.display.min_refresh_interval,
                 "full_refresh_interval": self.display.full_refresh_interval,
                 "partial_refresh_limit": self.display.partial_refresh_limit,
