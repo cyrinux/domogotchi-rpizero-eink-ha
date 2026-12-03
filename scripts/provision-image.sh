@@ -26,6 +26,7 @@ WORKDIR=""
 KEEP_WORKDIR=0
 
 IMAGE=""
+BOOT_PATH="${BOOT_PATH:-/boot/firmware}"
 FORCE=0
 DISPLAY_MODEL=""
 ORIENTATION=180
@@ -96,7 +97,8 @@ Domogotchi:
   --mqtt-password PASS      broker password (prefer prompt or MQTT_PASSWORD env)
 
 Other:
-  --boot-path PATH          boot file system path in cmdline.txt (default /boot/firmware)
+  --boot-path PATH          boot file system path in cmdline.txt (default /boot/firmware;
+                            used when --usb-gadget edits the kernel command line)
   --force                   provision again even if the image already is
   --keep-workdir            keep the temporary work directory
   -h, --help
@@ -129,7 +131,7 @@ while [ "$#" -gt 0 ]; do
     --mqtt-port) MQTT_PORT="$2"; shift 2 ;;
     --mqtt-username) MQTT_USERNAME="$2"; shift 2 ;;
     --mqtt-password) MQTT_PASSWORD="$2"; shift 2 ;;
-    --boot-path) PROV_BOOT_PATH="$2"; shift 2 ;;
+    --boot-path) BOOT_PATH="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     --keep-workdir) KEEP_WORKDIR=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -342,6 +344,9 @@ if [ -f "$WORKDIR/wpa_supplicant.conf" ]; then
 fi
 
 if [ "$USB_GADGET" -eq 1 ]; then
+  if ! grep -qF "systemd.run=${BOOT_PATH}/domogotchi-firstboot.sh" <(mtype -i "$WORKDIR/boot.img" ::/cmdline.txt 2>/dev/null); then
+    warn "cmdline.txt does not run the first-boot hook from ${BOOT_PATH}; check --boot-path"
+  fi
   log "Enabling USB gadget Ethernet in config.txt"
   mcopy -o -i "$WORKDIR/boot.img" ::/config.txt "$WORKDIR/config.txt"
   "$ROOT/scripts/enable-usb-gadget-boot.sh" "$WORKDIR/config.txt" "$WORKDIR/cmdline.txt.gadget"

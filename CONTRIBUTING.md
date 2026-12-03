@@ -16,7 +16,8 @@ python3 -m venv .venv
 .venv/bin/python -m domogotchi simulate --config examples/config.simulator.yaml
 ```
 
-Python 3.9+ is required. CI tests Python 3.9, 3.11, 3.12 and 3.13 on Linux.
+Python 3.9+ is required. CI (Forgejo Actions, see [CI](docs/ci.md)) tests
+Python 3.9, 3.11, 3.12 and 3.13 on Linux.
 Avoid syntax/type features that break 3.9 at runtime; use
 `from __future__ import annotations` when using modern annotations.
 
@@ -38,7 +39,13 @@ Avoid syntax/type features that break 3.9 at runtime; use
 make test          # unit + snapshot comparisons
 make integration   # Mosquitto-backed tests (skip if mosquitto is absent)
 make snapshots     # intentionally rewrite rendering snapshots
+make wheel         # release wheel stamped with the git tag
+make image         # generic, credential-free SD image
 ```
+
+Image and container build tests (`pytest -m e2e`, `tests/unit/test_image_e2e.py`)
+are skipped unless `DOMOGOTCHI_E2E_BASE` points at a pinned Raspberry Pi OS
+`.img.xz`; CI downloads it.
 
 Use an injected clock for timing tests. Do not sleep in unit tests unless testing
 the simulator HTTP server. Mosquitto integration tests start a real broker on a
@@ -109,13 +116,22 @@ app: acknowledging a notification does not resolve the underlying condition.
 
 ## Pull requests
 
-- Keep diffs focused and readable.
-- Describe behavior changes, test evidence and any hardware used.
-- Update `CHANGELOG.md` for user-visible changes.
-- Ensure `make lint` and `make test` pass; run integration tests when touching
-  MQTT.
+- Keep diffs focused and readable; use conventional commits (`fix:`, `feat:`,
+  `docs:`, `test:`, `ci:`, `chore:`).
+- Describe behavior changes, test evidence and any hardware used. Do not claim
+  a physical validation you have not run.
+- Update `CHANGELOG.md` for user-visible changes under `## [Unreleased]`.
+- Write the test first for behaviour changes (the display, image and updater
+  suites are good examples of fakes/stubs that need no hardware).
+- Run `make check`, `shellcheck scripts/*.sh`, and the integration tests when
+  touching MQTT.
+- For shell changes, keep `shellcheck` clean and guard every expanded variable
+  (first boot runs under `set -u`; see `scripts/image-firstboot.sh`).
 - For new assets, confirm they are original or properly licensed and add
   attribution.
+- Releases: bump the version in `pyproject.toml` and
+  `src/domogotchi/__init__.py`, tag `vX.Y.Z`; see the release checklist in
+  [CI](docs/ci.md).
 
 By contributing, you agree that your original code and assets are licensed under
 the project's MIT license.

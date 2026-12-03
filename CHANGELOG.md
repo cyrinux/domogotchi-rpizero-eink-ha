@@ -29,6 +29,15 @@ semantic versioning.
 
 ### Added
 
+- Forgejo Actions in `.forgejo/workflows/`: `ci.yml` (lint, Python matrix,
+  Mosquitto, simulator, release wheel, SD image e2e), `container.yml` (ARMv6
+  image built with binfmt/qemu and pushed to the Forgejo registry, plus a
+  monthly base-image rebuild) and `image.yml` (generic `.img.xz`, artifact and
+  release attachment, credential check of the boot partition).
+- `docs/ci.md`: runner requirements, workflow descriptions, release checklist.
+
+### Added
+
 - `scripts/build-image.sh --generic` (now the default) builds a credential-free
   image: no Wi-Fi/MQTT/login prompts, never a generated password, and the
   boot partition gets the container image tarball plus the host scripts/units

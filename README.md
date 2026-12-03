@@ -61,7 +61,9 @@ required.
   battery providers and simulator are separate concerns with documented
   interfaces.
 - **Tests and CI**: unit tests with an injected clock, Mosquitto integration
-  tests, rendering snapshot tests and GitHub Actions.
+  tests, rendering snapshot tests, an end-to-end SD image test, Forgejo Actions
+  (lint, matrix, integration, simulator, container and SD image builds) and
+  GitHub Actions.
 
 ## Screenshots
 
@@ -261,6 +263,7 @@ Critical alerts override manual modes, sleep mode and quiet hours.
 - [Installation and operations](docs/installation.md)
 - [Docker payload](docs/docker.md)
 - [SD card image builder](docs/sdcard-image.md)
+- [CI, releases and Forgejo Actions](docs/ci.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
 ## Development and tests
@@ -275,8 +278,10 @@ make integration   # needs mosquitto installed
 
 Rendering snapshots are committed under `tests/snapshots/`. Mosquitto
 integration tests start a real broker on a free port and are skipped when the
-`mosquitto` binary is unavailable. GitHub Actions lints, tests Python 3.9–3.13,
-runs Mosquitto integration, exercises the simulator CLI and builds a wheel.
+`mosquitto` binary is unavailable. Forgejo Actions lints (ruff + shellcheck),
+tests Python 3.9–3.13, runs Mosquitto integration and the simulator CLI,
+builds the release wheel, builds and provisions a real SD image, and publishes
+the ARMv6 container image and the SD image. See [CI](docs/ci.md).
 
 **Physical hardware validation is not performed by CI or by the repository
 maintainers automatically.** The Waveshare drivers are the official vendored

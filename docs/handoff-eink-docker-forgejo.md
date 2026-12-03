@@ -140,3 +140,56 @@ Phase 0 → Phase 1 (panel working natively, smallest change) → Phase 2 → Ph
 - Docker on a 512 MB ARMv6 board under trixie is untested here; podman is the fallback.
 - lgpio inside a container with only `--device` access is untested; `--privileged` is the known-good reference from pwnagotchi.
 - Runner capabilities on the Forgejo instance (Docker socket, binfmt, artifact size limit for a ~600 MB file) are unknown.
+
+## What changed (implementation log)
+
+Kept here so this document stays a truthful record of the work, not of the original plan.
+
+| Area | Handoff item | Outcome |
+|---|---|---|
+| Phase 0 | diagnose on the device | **Not done.** No hardware access from the workstation. The "Device findings" section above is still empty; `display-test --model` is ready for it. |
+| 1 first boot | `APP_USER` undefined under `set -u` | Fixed. The script sets its own defaults first, then refuses to run if any expanded variable is unset; a stub-root `bash -u` run and a unit test lock this in. |
+| 1 model choice | no silent V4 default | Fixed in `render_provision_config.py` (`PROV_DISPLAY_MODEL` required) and `build-image.sh`/`provision-image.sh` (`--display-model` mandatory). The library default stays, and `--model` on `display-test` tries each revision. |
+| 1 `display-test --model` | add the flag | Added; prints the model, driver module and SPI clock. |
+| 1 SPI speed | `display.spi_max_speed_hz` | Added (2 MHz V2, 4 MHz otherwise), passed through `epdconfig.configure_spi`. |
+| 1 V2 sequence | match pwnagotchi | Implemented: `init(FULL)`, `Clear`, `init(PART)` once, then `displayPartial`; full refreshes use `display()` with no per-frame `init()`. |
+| 1 busy timeout | bound `ReadBusy` | Wrapped in the adapter (10 s), drivers stay byte-identical to upstream. |
+| 1 GPIO errors | map to `DisplayError` | Done, naming the resolved pin factory. |
+| 1 diagnostics | gpiochip/pin factory/`LG_WD` | Done, plus the SPI clock. |
+| 1 native unit | drop `ProtectClock`, `LG_WD`, i2c | Done. |
+| 2 base image | own Raspbian trixie arm/v6 base | `docker/base/build-rootfs.sh` + `docker/base/Dockerfile`; rebuilt monthly in CI. Not yet built on real hardware. |
+| 2 app image | last-layer wheel | `docker/Dockerfile`; asserts the stamped version. |
+| 2 run contract | the documented `docker run` | `systemd/domogotchi-docker.service` (native unit conflicts with it). |
+| 2 updates | pull, `:previous`, rollback | `scripts/domogotchi-update` + timer; tested with stubs. |
+| 2 versioning | git tags | **Changed approach:** `pyproject.toml` keeps a static version because a git archive has no tags (setuptools-scm silently built `0.0.0` wheels); `scripts/build-release-wheel.sh` stamps the tag into a copy and CI passes it. |
+| 2 host changes | `install.sh --docker` | Done, with `uninstall.sh` mirroring it; docs updated. |
+| 3 generic image | `--generic` default | Done: no credential prompts, container tarball + host bundle. |
+| 3 pinned base OS | dated URL + SHA256 | Done (`raspios_lite_armhf-2026-12-02`, `a1ae8cf4…`); an explicit `--image` warns unless `--sha256` is given. |
+| 3 payload excludes | `.venv*`, `.uv-python`, `build`, `dist`, `.serena` | Done in both the image builder and the native installer. |
+| 3 provision script | `provision-image.sh` | Done, rootless, with `mdir`/`mtype` verification and no secret ever printed. |
+| 4 Forgejo | `ci.yml`, `container.yml`, `image.yml` | Done. Actions are fully qualified `https://data.forgejo.org/...@tag`; artifacts use `forgejo/upload-artifact@v4`, releases `actions/forgejo-release@v2.13.4`. Registry host derived from `FORGEJO_SERVER_URL`. |
+| 4 remote | add the Forgejo remote | **Not done** (the remote URL is not known here); GitHub stays a remote and `.github/workflows/ci.yml` is kept. |
+
+### Verification performed here
+
+- `make check`: ruff, format and 253 unit tests (2 e2e skipped without a base).
+- Real end-to-end run against the **downloaded** pinned release image:
+  `build-image.sh --generic` succeeded with the checksum verified, the boot
+  partition had no credential files, `provision-image.sh --display-model v2`
+  wrote the marker and credential files, the rendered config loaded with
+  `load_config` (V2, 2 MHz SPI), and a second provisioning was refused;
+  `image-firstboot.sh -u` refused the unprovisioned tree and proceeded on the
+  provisioned one.
+- The `image.yml` credential check was run against both images (generic passes,
+  provisioned fails). It ignores Raspberry Pi OS's stock commented-out
+  `network-config`.
+- Updater, install.sh (container branch), image builder, provisioner, workflows:
+  static/unit tests (no Docker daemon, systemd or hardware available here).
+
+### Not verified here
+
+- Device diagnosis (Phase 0) and any physical display/container/update check.
+- Building the Raspbian trixie base and the ARMv6 image (no usable container
+  runtime in this environment; CI has to run them).
+- Shellcheck (not installed and not fetchable offline here); CI runs it.
+- Forgejo runner capabilities (Docker socket, binfmt, artifact size).

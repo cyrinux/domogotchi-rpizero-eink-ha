@@ -1,0 +1,155 @@
+name: CI
+
+# Port of .github/workflows/ci.yml to Forgejo Actions.
+#
+# Differences from the GitHub workflow:
+#   * every job declares an explicit job container image;
+#   * shellcheck and mosquitto come from the distro packages installed inside
+#     that container (no sudo);
+#   * no setup-python action and no pip cache dependency; the Python matrix is
+#     covered by a per-job container image instead.
+#
+# The `e2e` job builds a complete SD image from the pinned Raspberry Pi OS
+# release and provisions it; it needs `mtools`, `sfdisk` and network access.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    name: Ruff lint, format and shellcheck
+    runs-on: docker
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+      - name: Install development dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends shellcheck
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Ruff check
+        run: ruff check src tests
+      - name: Ruff format check
+        run: ruff format --check src tests
+      - name: Shellcheck scripts
+        run: shellcheck scripts/*.sh docker/base/build-rootfs.sh
+      - name: Shellcheck the updater (no .sh extension)
+        run: shellcheck -s bash scripts/domogotchi-update
+
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: docker
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.12", "3.13"]
+    container:
+      image: python:${{ matrix.python-version }}-bookworm
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Unit and snapshot tests
+        run: python -m pytest tests/unit -q -m "not e2e"
+
+  integration:
+    name: Mosquitto integration tests
+    runs-on: docker
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+      - name: Install Mosquitto and dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends mosquitto
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Run integration tests
+        run: python -m pytest tests/integration -q
+
+  simulator-smoke:
+    name: Simulator and CLI smoke test
+    runs-on: docker
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Validate example configuration
+        run: domogotchi validate-config --config examples/config.simulator.yaml
+      - name: Render a frame with the production renderer
+        run: domogotchi render --emotion happy --character ghost --output build/frame.png
+      - name: Render a character preview gallery
+        run: domogotchi preview --out build/preview --character all --mode pet --emotion happy
+      - name: Check generated assets
+        run: |
+          test -s build/frame.png
+          test -s build/preview/characters-montage.png
+
+  build:
+    name: Build the release wheel
+    runs-on: docker
+    container:
+      image: python:3.12-bookworm
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip build wheel setuptools
+      - name: Build sdist and wheel
+        run: python -m build
+      - name: Build the release wheel with the tag version
+        run: |
+          ./scripts/build-release-wheel.sh --version "$(git describe --tags --always)" \
+            --out dist-release --python "$(command -v python)"
+      - name: Verify installation from the wheel
+        run: |
+          python -m venv /tmp/domogotchi-check
+          /tmp/domogotchi-check/bin/pip install dist-release/domogotchi-py3-none-any.whl
+          /tmp/domogotchi-check/bin/domogotchi version
+          /tmp/domogotchi-check/bin/domogotchi validate-config --config examples/config.simulator.yaml
+
+  image-e2e:
+    name: SD image build and provisioning (e2e)
+    runs-on: docker
+    container:
+      image: debian:trixie-slim
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+      - name: Install the image tooling
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            python3 python3-pip python3-venv python3-yaml mtools fdisk dosfstools \
+            xz-utils openssl curl tar ca-certificates git
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]"
+      - name: Download the pinned base image
+        run: |
+          url="$(sed -n 's/^DEFAULT_IMAGE_URL="\(.*\)"/\1/p' scripts/build-image.sh)"
+          sha="$(sed -n 's/^DEFAULT_IMAGE_SHA256="\(.*\)"/\1/p' scripts/build-image.sh)"
+          curl -fL --retry 3 -o /tmp/base.img.xz "$url"
+          echo "$sha  /tmp/base.img.xz" | sha256sum -c -
+          echo "DOMOGOTCHI_E2E_BASE=/tmp/base.img.xz" >> "$GITHUB_ENV"
+          echo "DOMOGOTCHI_E2E_BASE_SHA256=$sha" >> "$GITHUB_ENV"
+      - name: Build and provision the image (mdir/mtype checks)
+        run: .venv/bin/python -m pytest tests/unit/test_image_e2e.py -q -m e2e

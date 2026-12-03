@@ -50,14 +50,20 @@ RUN groupadd --system --gid 997 domogotchi \
 # into it before building the wheel (the archive is a copy, the repository is
 # never touched), so `domogotchi version` matches the image tag.
 ARG WHEEL=dist/domogotchi-py3-none-any.whl
-# Fallback for building without the release script: overwrite the version in
-# the wheel after installing it (no-op when the wheel is already stamped).
+# The version the wheel was stamped with; CI passes the tag it is building.
+# The build fails when they disagree, so an image can never be tagged vX.Y.Z
+# while reporting a different `domogotchi version`.
 ARG VERSION=0.0.0
 COPY ${WHEEL} /tmp/domogotchi.whl
 # Debian trixie's python3 is externally managed (PEP 668); the wheel is pure
 # Python with no dependencies to install, so break-system-packages is safe and
 # keeps the layer tiny.
 RUN python3 -m pip install --no-cache-dir --no-deps --break-system-packages /tmp/domogotchi.whl \
+ && if [ "${VERSION}" != "0.0.0" ]; then
+      installed="$(domogotchi version)";
+      echo "wheel version: ${installed} (expected ${VERSION})";
+      [ "${installed}" = "${VERSION}" ] || { echo "version mismatch: build-release-wheel.sh --version ${VERSION} first" >&2; exit 1; };
+    fi \
  && rm -f /tmp/domogotchi.whl
 
 WORKDIR /var/lib/domogotchi

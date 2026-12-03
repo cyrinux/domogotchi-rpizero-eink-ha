@@ -77,7 +77,7 @@ log "Building the wheel"
 if ! "$PYTHON" -m build --wheel --no-isolation --outdir "$OUT_DIR" "$WORKDIR" >&2; then
   die "python -m build failed (pip install build wheel setuptools)"
 fi
-wheel="$(ls -1 "${OUT_DIR}"/domogotchi-"${VERSION}"-*.whl 2>/dev/null | head -1)"
+wheel="$(find "${OUT_DIR}" -maxdepth 1 -name "domogotchi-${VERSION}-*.whl" -print -quit)"
 [ -n "$wheel" ] || die "expected wheel not found in ${OUT_DIR}"
 log "wheel: ${wheel}"
 

@@ -1,0 +1,133 @@
+name: SD image
+
+# Build the generic, credential-free SD image from the published ARMv6
+# container image and publish it as an artifact, and attach it to the release
+# on tags.
+#
+# Requires the `container` workflow to have published
+# {registry}/{owner}/{repo}:{tag} (or :latest for a manual run). The image job
+# pulls it, `docker save`s it, runs `build-image.sh --generic --xz`, checks the
+# boot partition contains no credentials, and uploads:
+#   * the .img.xz and its .sha256 as a workflow artifact, and
+#   * the same files as release assets on a tag build.
+#
+# Needs a runner with Docker and a large artifact allowance (~600 MB .img.xz
+# plus the 100-150 MB container tarball kept internal to the job).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      container_tag:
+        description: Container image tag to build the SD image from
+        type: string
+        default: latest
+
+jobs:
+  sd-image:
+    name: Build generic SD image (${{ forgejo.ref_name }})
+    runs-on: docker
+    container:
+      image: debian:trixie-slim
+    steps:
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+
+      - name: Install the image tooling
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            python3 python3-yaml mtools fdisk dosfstools xz-utils openssl curl tar \
+            ca-certificates git docker.io
+
+      - name: Pull the container image and save it
+        run: |
+          registry="${FORGEJO_SERVER_URL}/${FORGEJO_REPOSITORY}"
+          if [[ "${FORGEJO_REF_NAME}" == v* ]]; then
+            tag="${FORGEJO_REF_NAME}"
+          else
+            tag="${{ inputs.container_tag }}"
+          fi
+          [ -n "$tag" ] || tag=latest
+          echo "${{ secrets.REGISTRY_TOKEN }}" | \
+            docker login "${FORGEJO_SERVER_URL}" --username "${{ secrets.REGISTRY_USER }}" --password-stdin
+          echo "Pulling ${registry}:${tag}"
+          docker pull "${registry}:${tag}"
+          docker save "${registry}:${tag}" | gzip -1 > domogotchi-image.tar.gz
+          ls -l domogotchi-image.tar.gz
+
+      - name: Build the generic SD image
+        run: |
+          ./scripts/build-image.sh --container-image domogotchi-image.tar.gz \
+            --output domogotchi-generic.img --xz
+          sha256sum domogotchi-generic.img.xz > domogotchi-generic.img.xz.sha256
+
+      - name: Check the boot partition contains no credentials
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+
+          image = Path("domogotchi-generic.img")
+          table = json.loads(subprocess.check_output(["sfdisk", "-J", str(image)]))["partitiontable"]
+          boot = table["partitions"][0]
+          Path("boot.img").write_bytes(
+              subprocess.check_output(
+                  ["dd", f"if={image}", "bs=512", f"skip={boot['start']}",
+                   f"count={boot['size']}", "status=none"]
+              )
+          )
+          listing = subprocess.run(["mdir", "-i", "boot.img", "::/"], capture_output=True, text=True, check=True).stdout.upper()
+
+          def has(name: str) -> bool:
+              return any(name in line for line in listing.splitlines())
+
+          # Files that only exist on a provisioned image.
+          for secret in ("USERCONF", " WPA_SUPP", "DOMOGOTCHI-PROVISION.ENV",
+                         "DOMOGOTCHI-PROVISION.YAML", "DOMOGOTCHI-SECRETS.ENV",
+                         "PROVISIONED"):
+              if has(secret):
+                  sys.exit(f"generic image contains a credential file: {secret}")
+          for required in ("DOMOGOTCHI-FIRSTBOOT.SH", "DOMOGOTCHI-IMAGE.TAR.GZ", "DOMOGOTCHI-HOST"):
+              if not has(required):
+                  sys.exit(f"generic image is missing: {required}")
+          # Raspberry Pi OS ships a commented-out sample network-config; a
+          # provisioned one is active YAML with an access point and a password.
+          if has("NETWORK-CONFIG"):
+              text = subprocess.run(["mtype", "-i", "boot.img", "::/network-config"],
+                                    capture_output=True, text=True, check=False).stdout
+              active = [line for line in text.splitlines()
+                        if line.strip() and not line.lstrip().startswith("#")]
+              if any("password" in line or "access-points" in line for line in active):
+                  sys.exit("generic image contains an active network-config with credentials")
+          print("boot partition: no credentials, firstboot hook and payload present")
+          PY
+
+      - name: Upload the SD image artifact
+        uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: domogotchi-generic-${{ forgejo.ref_name }}
+          path: |
+            domogotchi-generic.img.xz
+            domogotchi-generic.img.xz.sha256
+          # The .img.xz is already compressed; keep upload fast.
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Attach the SD image to the release
+        if: startsWith(forgejo.ref_name, 'v')
+        run: |
+          mkdir -p dist/release
+          cp domogotchi-generic.img.xz domogotchi-generic.img.xz.sha256 dist/release/
+
+      - name: Upload release assets (forgejo-release)
+        if: startsWith(forgejo.ref_name, 'v')
+        uses: https://data.forgejo.org/actions/forgejo-release@v2.13.4
+        with:
+          direction: upload
+          release-dir: dist/release
+          token: ${{ secrets.REGISTRY_TOKEN }}
+          override: "true"
+          verbose: "true"

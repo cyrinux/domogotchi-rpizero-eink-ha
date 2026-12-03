@@ -1,0 +1,149 @@
+name: Container image
+
+# Build and publish the ARMv6 application image to the Forgejo container
+# registry, and rebuild the Raspbian trixie base image monthly.
+#
+# Nothing instance-specific is hard-coded: the registry host is derived from
+# the server URL (FORGEJO_SERVER_URL is injected by the runner), so the same
+# file works on any Forgejo instance.
+#
+# Requirements on the runner host:
+#   * a Docker daemon reachable from the job (the runner's docker backend);
+#   * qemu-arm binfmt registered (tonistiigi/binfmt, see the first step). The
+#     runner machine is often ARMv8 and many ARMv8 cores cannot run ARMv6 code
+#     natively, so every build/run is emulated.
+#   * a REGISTRY_TOKEN secret with package write scope (user token, package:write).
+#
+# The base image (domogotchi-base) is pushed to the same registry namespace and
+# pulled by devices as domogotchi-base:<month>. It changes monthly, so the
+# application image's dependency layer stays stable in between.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+  schedule:
+    # Monthly base image rebuild: first day of the month, 04:00 UTC.
+    - cron: "0 4 1 * *"
+
+env:
+  IMAGE: ${{ forgejo.server_url }}/${{ forgejo.repository }}:latest
+
+jobs:
+  container:
+    if: github.event_name != 'schedule'
+    name: Build ${{ forgejo.repository }} (linux/arm/v6)
+    runs-on: docker
+    steps:
+      - name: Register qemu-arm binfmt
+        run: |
+          docker run --privileged --rm tonistiigi/binfmt --install arm/v6
+          docker info --format '{{json .Architecture}}'
+
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Log in to the Forgejo container registry
+        run: |
+          echo "${{ secrets.REGISTRY_TOKEN }}" | \
+            docker login "${FORGEJO_SERVER_URL}" --username "${{ secrets.REGISTRY_USER }}" --password-stdin
+
+      - name: Derive tags and version
+        run: |
+          registry="${FORGEJO_SERVER_URL}/${FORGEJO_REPOSITORY}"
+          if [[ "${FORGEJO_REF_NAME}" == v* ]]; then
+            version="${FORGEJO_REF_NAME#v}"
+            tags="${registry}:${FORGEJO_REF_NAME} ${registry}:latest"
+          else
+            version="$(git describe --tags --always)"
+            tags="${registry}:latest ${registry}:sha-${FORGEJO_SHA:0:12}"
+          fi
+          echo "IMAGE_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAGS=${tags}" >> "$GITHUB_ENV"
+          echo "tags: ${tags}"
+
+      - name: Build the release wheel
+        run: |
+          python3 -m pip install --upgrade pip build wheel setuptools
+          ./scripts/build-release-wheel.sh --version "${IMAGE_VERSION}" --out dist \
+            --python "$(command -v python3)"
+
+      - name: Pull the base image
+        run: |
+          registry="${FORGEJO_SERVER_URL}/${FORGEJO_REPOSITORY}"
+          base_tag="$(date -u +%Y-%m)"
+          pulled=""
+          if docker pull --platform linux/arm/v6 "${registry}-base:${base_tag}"; then
+            pulled="${registry}-base:${base_tag}"
+          elif docker pull --platform linux/arm/v6 "${registry}-base:latest"; then
+            echo "no base image for ${base_tag}; using the latest monthly base"
+            pulled="${registry}-base:latest"
+          fi
+          if [ -z "$pulled" ]; then
+            echo "no domogotchi-base image in the registry; run the base-image job first" >&2
+            exit 1
+          fi
+          # docker/Dockerfile expects the local name domogotchi-base:trixie.
+          docker tag "$pulled" domogotchi-base:trixie
+
+      - name: Build and push the application image
+        run: |
+          tag_args=""
+          for tag in ${IMAGE_TAGS}; do tag_args="${tag_args} -t ${tag}"; done
+          # shellcheck disable=SC2086
+          docker buildx build --platform linux/arm/v6 $tag_args --push \
+            --build-arg WHEEL=dist/domogotchi-py3-none-any.whl \
+            --build-arg VERSION="${IMAGE_VERSION}" .
+
+      - name: Smoke test the image under qemu
+        run: |
+          image="$(echo "${IMAGE_TAGS}" | cut -d' ' -f1)"
+          docker run --rm --platform linux/arm/v6 --network none --read-only \
+            -v "$PWD/examples/config.simulator.yaml:/etc/domogotchi/config.yaml:ro" \
+            --entrypoint domogotchi "${image}" version
+          docker run --rm --platform linux/arm/v6 --network none --read-only \
+            -v "$PWD/examples/config.simulator.yaml:/etc/domogotchi/config.yaml:ro" \
+            --entrypoint domogotchi "${image}" validate-config --config /etc/domogotchi/config.yaml
+          docker run --rm --platform linux/arm/v6 --read-only \
+            -v "$PWD/examples/config.simulator.yaml:/etc/domogotchi/config.yaml:ro" \
+            -v "$PWD/build:/out" \
+            --entrypoint domogotchi "${image}" render --output /out/smoke.png
+          test -s build/smoke.png
+
+  base:
+    if: github.event_name == 'schedule' || inputs.build_base == 'true' || github.event_name == 'workflow_dispatch'
+    name: Build domogotchi-base (linux/arm/v6)
+    runs-on: docker
+    steps:
+      - name: Register qemu-arm binfmt
+        run: docker run --privileged --rm tonistiigi/binfmt --install arm/v6
+
+      - name: Check out the repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+
+      - name: Install mmdebstrap
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends mmdebstrap debian-archive-keyring
+
+      - name: Build the Raspbian trixie rootfs
+        run: |
+          sudo ./docker/base/build-rootfs.sh --output docker/base/domogotchi-base.tar
+          cp docker/base/domogotchi-base.tar docker/base/rootfs.tar
+
+      - name: Build, push and smoke-test the base image
+        run: |
+          echo "${{ secrets.REGISTRY_TOKEN }}" | \
+            docker login "${FORGEJO_SERVER_URL}" --username "${{ secrets.REGISTRY_USER }}" --password-stdin
+          registry="${FORGEJO_SERVER_URL}/${FORGEJO_REPOSITORY}"
+          tag="$(date -u +%Y-%m)"
+          docker buildx build --platform linux/arm/v6 \
+            -f docker/base/Dockerfile --build-arg ROOTFS=rootfs.tar \
+            -t "${registry}-base:${tag}" -t "${registry}-base:latest" --push docker/base/
+          docker run --rm --platform linux/arm/v6 "${registry}-base:${tag}" \
+            /usr/bin/python3 -c 'import PIL, yaml, spidev, gpiozero, paho.mqtt.client; print("base ok")'
