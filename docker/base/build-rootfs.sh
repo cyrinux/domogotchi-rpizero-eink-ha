@@ -113,6 +113,13 @@ if [ -n "$RASPIAN_KEYRING" ]; then
   install -d -m 0755 "$KEYRING_DIR"
   install -m 0644 "$RASPIAN_KEYRING" "$KEYRING_DIR/raspbian-archive-keyring.gpg"
   # shellcheck disable=SC2016  # $1 is expanded by mmdebstrap, not by bash
+  # Point apt (as run by mmdebstrap) at the key explicitly: this is read
+  # before the first "apt update", so the InRelease verifies.
+  MMDEBSTRAP_ARGS+=(
+    "--aptopt=Dir::Etc::Trusted \"${KEYRING_DIR}/raspbian-archive-keyring.gpg\""
+    "--aptopt=Dir::Etc::TrustedParts \"${KEYRING_DIR}\""
+  )
+  # Keep it in the chroot too, for the second install pass.
   SETUP_HOOKS+=(
     '--setup-hook=mkdir -p "$1/etc/apt/trusted.gpg.d"'
     "--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/"
