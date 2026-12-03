@@ -170,3 +170,15 @@ def test_base_build_verifies_signatures_with_vendored_keys():
     assert not any("[trusted=yes]" in line for line in directives), directives
     for key in ("raspbian-archive-keyring.gpg", "raspberrypi-archive-keyring.gpg"):
         assert (ROOT / "docker" / "base" / key).is_file(), key
+
+
+def test_vendored_keys_are_binary_for_apt():
+    """apt/mmdebstrap need binary keyrings; ASCII-armored keys are rejected.
+
+    An armored key silently fails signature verification ("is not signed"), so
+    check the OpenPGP packet header rather than trusting the file name.
+    """
+    for name in ("raspbian-archive-keyring.gpg", "raspberrypi-archive-keyring.gpg"):
+        data = (ROOT / "docker" / "base" / name).read_bytes()
+        assert not data.startswith(b"-----BEGIN PGP"), f"{name} must be dearmored"
+        assert data[0] & 0x80, f"{name} is not an OpenPGP packet"
