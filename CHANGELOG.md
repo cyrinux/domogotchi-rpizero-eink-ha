@@ -4,6 +4,50 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- First boot no longer aborts on the undefined `APP_USER` under `set -u`
+  (`scripts/image-firstboot.sh`), which left `systemd.run=` in `cmdline.txt`
+  forever and prevented the service from ever starting. A guard now fails
+  fast with a log message if any expanded variable is unset.
+- The native systemd unit no longer sets `ProtectClock=true`: it implicitly
+  adds a `DeviceAllow` entry that closes `/dev/spidev0.0`, `/dev/gpiochip0` and
+  `/dev/gpiomem` to the service, which left the e-paper panel blank. The unit
+  also sets `GPIOZERO_PIN_FACTORY=lgpio` and `LG_WD=/run/domogotchi` (lgpio
+  needs a writable working directory) and adds `i2c` to the groups.
+- The V2 panel uses the pwnagotchi-compatible sequence: `init(FULL)`,
+  `Clear(0xFF)`, `init(PART)` once, then `displayPartial` for every frame. A
+  full refresh (every `partial_refresh_limit` frames, after sleep and after an
+  SPI error) uses `display()` and never re-runs `init()` per frame.
+- The panel BUSY wait is bounded at 10 s: a wrong `display.model` now raises a
+  `DisplayError` instead of hanging the process before MQTT starts.
+- gpiozero/lgpio failures (`BadPinFactory`, `GPIOZeroError`) are reported as
+  `DisplayError` naming the resolved pin factory instead of crash-looping the
+  service.
+
+### Added
+
+- `display.spi_max_speed_hz` (default 2 MHz on V2, 4 MHz on V3/V4) and
+  `epdconfig.configure_spi(bus, device, max_speed_hz)`.
+- `domogotchi display-test --model v2|v3|v4` to try each panel revision without
+  editing the configuration; the command prints the model, driver and SPI clock.
+- `domogotchi doctor` checks `/dev/gpiochip0` access, the gpiozero pin factory,
+  write access to the lgpio working directory and the effective SPI clock.
+- The selected display model, driver module and SPI settings are logged at
+  start-up.
+- `scripts/render_provision_config.py` requires `PROV_DISPLAY_MODEL`; there is
+  no silent V4 default anymore.
+- "Device findings" section in the e-ink handoff document (pending hardware
+  diagnosis).
+
+### Changed
+
+- `examples/config.yaml` selects `waveshare_2in13_v2`, the revision the
+  reference device used under pwnagotchi (see `VERSIONS.md`; still to be
+  confirmed on hardware with `display-test --model`).
+
 ## [0.1.0] — 2026-01-01
 
 Initial release.

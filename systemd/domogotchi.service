@@ -8,10 +8,15 @@ Wants=network-online.target
 Type=simple
 User=domogotchi
 Group=domogotchi
-SupplementaryGroups=gpio spi
+SupplementaryGroups=gpio spi i2c
 UMask=0027
 WorkingDirectory=/opt/domogotchi
 Environment=PYTHONUNBUFFERED=1
+# gpiozero must use lgpio on Raspberry Pi OS (RPi.GPIO cannot be used from a
+# non-root account on newer kernels), and lgpio writes its notification pipes
+# (.lgd-nfy*) into $LG_WD, so that directory has to be writable.
+Environment=GPIOZERO_PIN_FACTORY=lgpio
+Environment=LG_WD=/run/domogotchi
 EnvironmentFile=-/etc/domogotchi/secrets.env
 ExecStart=/opt/domogotchi/venv/bin/domogotchi run --config /etc/domogotchi/config.yaml
 Restart=always
@@ -25,6 +30,12 @@ SyslogIdentifier=domogotchi
 
 # Hardening: the service account only gets the hardware groups it needs and
 # cannot write outside its state/log directories.
+#
+# Do NOT add ProtectClock=true (or PrivateDevices=true): ProtectClock implicitly
+# adds "DeviceAllow=char-rtc r" to the device policy, which then closes
+# /dev/spidev0.0, /dev/gpiochip0 and /dev/gpiomem to the service and leaves the
+# e-paper panel blank.  Check the effective policy with:
+#   systemctl show domogotchi -p DevicePolicy -p DeviceAllow
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -32,7 +43,6 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-ProtectClock=true
 ProtectHostname=true
 RestrictSUIDSGID=true
 RestrictNamespaces=true
