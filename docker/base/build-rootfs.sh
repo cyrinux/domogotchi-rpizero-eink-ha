@@ -33,11 +33,17 @@ SUITE="${DOMOGOTCHI_SUITE:-trixie}"
 ARCH="armhf"
 # Raspbian carries the Raspberry Pi kernels/firmware and the armv6-tuned
 # packages; Debian's pool supplies everything Raspbian does not ship.
-# The public archive at raspbian.raspberrypi.com is the default; the
-# archive.raspbian.org fallback no longer serves current suites (checked
-# 2026-12-02).  Override the keyring if your mirror needs one.
-RASPIAN_MIRROR="${DOMOGOTCHI_RASPIAN_MIRROR:-https://raspbian.raspberrypi.com/raspbian/}"
-DEBIAN_MIRROR="${DOMOGOTCHI_DEBIAN_MIRROR:-https://deb.debian.org/debian}"
+# The public archive at raspbian.raspberrypi.com is the default. Plain HTTP is
+# deliberate: this is what Raspbian's own sources.list uses, and the host
+# refuses HTTPS connections from GitHub runners and from this workstation
+# (checked 2026-12-03; HTTP answers 200, HTTPS closes the connection).  The
+# suite metadata is verified by apt's InRelease signature, not by TLS.
+RASPIAN_MIRROR="${DOMOGOTCHI_RASPIAN_MIRROR:-http://raspbian.raspberrypi.com/raspbian/}"
+DEBIAN_MIRROR="${DOMOGOTCHI_DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+# lgpio and its gpiozero shim (python3-lgpio, python3-rpi-lgpio) are only in
+# Raspberry Pi's own archive, which is where Raspberry Pi OS installs them from;
+# neither Raspbian nor Debian trixie ships them (checked 2026-12-03).
+RPI_ARCHIVE="${DOMOGOTCHI_RPI_ARCHIVE:-http://archive.raspberrypi.com/debian}"
 RASPIAN_KEYRING="${DOMOGOTCHI_RASPIAN_KEYRING:-}"
 OUTPUT=""
 SKIP_APT=0
@@ -126,19 +132,31 @@ if [ "$SKIP_APT" -eq 0 ]; then
     "$SUITE" "$ROOTFS" "$RASPIAN_MIRROR"
 fi
 
-# Debian packages Raspbian does not carry (e.g. python3-paho-mqtt on some
-# suites) are installed from the Debian pool in a second pass.
+# Packages neither Raspbian nor Debian carry are installed in a second pass,
+# from the Debian pool and from Raspberry Pi's archive (see RPI_ARCHIVE).
+write_extra_sources() {
+  printf 'deb [trusted=yes] %s %s main\n' "$DEBIAN_MIRROR" "$SUITE" \
+    > "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+  printf 'deb [trusted=yes] %s %s main\n' "$RPI_ARCHIVE" "$SUITE" \
+    >> "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+}
+
+missing=()
 for package in "${PACKAGES[@]}"; do
   if ! chroot "$ROOTFS" dpkg -s "$package" >/dev/null 2>&1; then
-    log "installing ${package} from Debian ${SUITE}"
-    printf 'deb [trusted=yes] %s %s main\n' "$DEBIAN_MIRROR" "$SUITE" > "$ROOTFS/etc/apt/sources.list.d/domogotchi-debian.list"
-    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
-      apt-get update -qq >&2
-    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
-      apt-get install -y -qq "$package" >&2 || die "could not install ${package}"
-    rm -f "$ROOTFS/etc/apt/sources.list.d/domogotchi-debian.list"
+    missing+=("$package")
   fi
 done
+if [ "${#missing[@]}" -gt 0 ]; then
+  log "installing from Debian/Raspberry Pi archive: ${missing[*]}"
+  write_extra_sources
+  chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update -qq >&2
+  for package in "${missing[@]}"; do
+    chroot "$ROOTFS" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
+      apt-get install -y -qq "$package" >&2 || die "could not install ${package}"
+  done
+  rm -f "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+fi
 
 # Keep the image small: no apt lists/caches, no docs, no stale logs.
 log "cleaning the rootfs"

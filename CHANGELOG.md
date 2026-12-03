@@ -16,6 +16,12 @@ semantic versioning.
   configs in pytest's tmp dir, `/tmp`, `$HOME` or `/etc/mosquitto/<subdir>` are
   denied. Test brokers now stage their files into `/etc/mosquitto/conf.d/`
   under unique names when the profile is present, and clean them up.
+- The container base build now installs `python3-lgpio` and
+  `python3-rpi-lgpio` from Raspberry Pi's archive; neither Raspbian nor Debian
+  trixie ships them, and `scripts/install.sh` failed the install instead of
+  continuing without a pin factory (which leaves the panel blank).
+- The Raspbian mirror defaults to plain HTTP, since
+  `raspbian.raspberrypi.com` refuses HTTPS connections.
 - CI: the container workflow failed with `project.version must be pep440`
   because the repository has no tags and CI passed a bare commit SHA to
   `build-release-wheel.sh`. The script now normalises every `git describe`

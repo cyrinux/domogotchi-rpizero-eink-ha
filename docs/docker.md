@@ -19,10 +19,19 @@ discovery.
 | **Raspbian trixie armhf, built here** | armv6l userspace, same packages as `scripts/install.sh` |
 
 `docker/base/build-rootfs.sh` builds a minbase Raspbian trixie rootfs with
-`mmdebstrap --architectures=armhf`, installs the runtime dependency set
-(`python3`, `python3-pil`, `python3-yaml`, `python3-spidev`, `python3-gpiozero`,
-`python3-lgpio`, `python3-rpi-lgpio`, `python3-paho-mqtt`, `python3-smbus2`),
-and imports it as `domogotchi-base:<date>` with platform `linux/arm/v6`.
+`mmdebstrap --architectures=armhf` from `raspbian.raspberrypi.com` (plain
+HTTP: that host refuses HTTPS, as Raspbian's own `sources.list` shows), then
+installs the runtime dependency set (`python3`, `python3-pil`, `python3-yaml`,
+`python3-spidev`, `python3-gpiozero`, `python3-lgpio`, `python3-rpi-lgpio`,
+`python3-paho-mqtt`, `python3-smbus2`) and imports it as
+`domogotchi-base:<date>` with platform `linux/arm/v6`.
+
+`python3-lgpio` and `python3-rpi-lgpio` are **not** in Raspbian or Debian
+trixie; they come from Raspberry Pi's own archive (`archive.raspberrypi.com`),
+which is where Raspberry Pi OS installs them from. The base build adds that
+archive for its second install pass, and `scripts/install.sh` adds it too when
+the packages are missing — without lgpio, gpiozero has no pin factory and the
+panel cannot be driven, so this is not an optional package.
 `docker/base/Dockerfile` wraps that rootfs in a `FROM scratch` image so the
 base carries image metadata (PATH, labels) and its platform.
 

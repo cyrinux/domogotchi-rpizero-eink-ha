@@ -129,3 +129,26 @@ def test_base_builder_is_invoked_as_an_executable_by_ci():
     """The base job runs `sudo ./docker/base/build-rootfs.sh` directly."""
     text = read(".github/workflows/container.yml")
     assert "sudo ./docker/base/build-rootfs.sh" in text
+
+
+def test_lgpio_packages_come_from_the_raspberry_pi_archive():
+    """Neither Raspbian nor Debian trixie ships python3-lgpio / rpi-lgpio.
+
+    They are in Raspberry Pi's own archive (archive.raspberrypi.com), where
+    Raspberry Pi OS gets them; without them gpiozero cannot drive the panel.
+    """
+    base = read("docker/base/build-rootfs.sh")
+    installer = read("scripts/install.sh")
+    assert "archive.raspberrypi.com" in base
+    assert "archive.raspberrypi.com" in installer
+    assert "python3-lgpio" in base and "python3-rpi-lgpio" in base
+    # The installer must not silently continue without lgpio.
+    assert "install_lgpio" in installer
+    assert 'die "cannot install ${package}' in installer
+
+
+def test_base_mirror_is_plain_http():
+    """raspbian.raspberrypi.com refuses HTTPS (from runners and here)."""
+    base = read("docker/base/build-rootfs.sh")
+    mirror = next(line for line in base.splitlines() if line.startswith("RASPIAN_MIRROR="))
+    assert "https://" not in mirror

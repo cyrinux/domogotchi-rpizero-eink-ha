@@ -118,12 +118,32 @@ install_packages() {
     apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip python3-pil python3-yaml \
       python3-spidev python3-gpiozero ca-certificates
-    # lgpio is the gpiozero backend on Bookworm/Trixie; rpi-lgpio is the shim
-    # that makes gpiozero resolve to it. Neither is fatal for buttons.
-    apt-get install -y --no-install-recommends python3-lgpio || \
-      warn "python3-lgpio is unavailable; gpiozero may fall back to another factory"
-    apt-get install -y --no-install-recommends python3-rpi-lgpio || \
-      warn "python3-rpi-lgpio is unavailable; gpiozero may fall back to another factory"
+    # lgpio is the gpiozero backend on Bookworm/Trixie and rpi-lgpio is the
+    # shim that makes gpiozero resolve to it. Neither Raspbian nor Debian ships
+    # them: they come from Raspberry Pi's own archive, which Raspberry Pi OS
+    # normally has configured. Without lgpio gpiozero cannot drive the panel,
+    # so this is not optional.
+    install_lgpio() {
+      local package
+      for package in python3-lgpio python3-rpi-lgpio; do
+        if apt-get install -y --no-install-recommends "$package"; then
+          continue
+        fi
+        warn "${package} is not in the configured sources; enabling Raspberry Pi's archive"
+        install -d -m 0755 /etc/apt/sources.list.d
+        if [ ! -f /etc/apt/sources.list.d/raspi.list ] \
+           && [ ! -f /etc/apt/sources.list.d/raspi.sources ]; then
+          # shellcheck disable=SC1091
+          printf 'deb [trusted=yes] http://archive.raspberrypi.com/debian %s main\n' \
+            "$( . /etc/os-release && printf '%s' "${VERSION_CODENAME:-bookworm}")" \
+            > /etc/apt/sources.list.d/domogotchi-raspi.list
+          apt-get update -qq
+        fi
+        apt-get install -y --no-install-recommends "$package" || \
+          die "cannot install ${package}; gpiozero needs an lgpio pin factory for the panel. Enable Raspberry Pi's archive (archive.raspberrypi.com) and re-run."
+      done
+    }
+    install_lgpio
     # RPi.GPIO is optional (buttons/gpiozero backend); do not fail the whole
     # install if the package name is unavailable on a future Raspberry Pi OS.
     apt-get install -y --no-install-recommends python3-rpi.gpio || \
