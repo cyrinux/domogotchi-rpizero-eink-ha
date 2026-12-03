@@ -56,9 +56,12 @@ DATE="${DOMOGOTCHI_BASE_DATE:-$(date -u +%Y-%m-%d)}"
 # the container and the native install behave identically.
 PACKAGES=(
   python3 python3-pil python3-yaml python3-spidev python3-gpiozero
-  python3-lgpio python3-rpi-lgpio python3-paho-mqtt python3-smbus2
-  ca-certificates tzdata
+  python3-paho-mqtt python3-smbus2 ca-certificates tzdata
 )
+# These are only in Raspberry Pi's archive, not Raspbian/Debian; including them
+# in mmdebstrap's apt call would abort ("Unable to locate package"), so they are
+# installed in the second pass (see RPI_ARCHIVE).
+RPI_PACKAGES=(python3-lgpio python3-rpi-lgpio)
 
 log() { printf '\033[1;36m[base]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[base]\033[0m %s\n' "$*" >&2; }
@@ -191,7 +194,7 @@ write_extra_sources() {
 }
 
 missing=()
-for package in "${PACKAGES[@]}"; do
+for package in "${PACKAGES[@]}" "${RPI_PACKAGES[@]}"; do
   if ! chroot "$ROOTFS" dpkg -s "$package" >/dev/null 2>&1; then
     missing+=("$package")
   fi
