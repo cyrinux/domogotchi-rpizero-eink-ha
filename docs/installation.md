@@ -36,6 +36,16 @@ The script is idempotent:
 Options: `--enable-i2c`, `--skip-apt`, `--no-start`. Use `--skip-apt` only when
 all Python/hardware dependencies are already present.
 
+### Container mode
+
+`sudo ./scripts/install.sh --docker` installs the host side of the container
+payload instead of a native virtual environment: `docker.io`, the hardware
+groups, `/etc/domogotchi` and `/var/lib/domogotchi`, SPI/I2C in `config.txt`,
+the container unit and the daily update timer. A `docker save` tarball can be
+loaded with `--container-tar PATH`; otherwise the image is pulled. The native
+`domogotchi.service` is removed so the two never run at once. See
+[Docker](docker.md).
+
 A reboot is required once if SPI/I2C was just enabled.
 
 If you prefer not to install on the Pi interactively, build a pre-seeded SD
@@ -75,10 +85,15 @@ journalctl -u domogotchi -f
 journalctl -u domogotchi --since "1 hour ago"
 ```
 
-The unit runs as `domogotchi`, not root, with `gpio`/`spi` supplementary groups,
-a strict filesystem, no new privileges, and writable access only to
-`/var/lib/domogotchi`, `/var/log/domogotchi` and `/run/domogotchi`. It starts on
-boot and restarts on failure.
+The unit runs as `domogotchi`, not root, with `gpio`/`spi`/`i2c` supplementary
+groups, a strict filesystem, no new privileges, and writable access only to
+`/var/lib/domogotchi`, `/var/log/domogotchi` and `/run/domogotchi`. It sets
+`GPIOZERO_PIN_FACTORY=lgpio` and `LG_WD=/run/domogotchi`, and deliberately does
+not set `ProtectClock`/`PrivateDevices` (both close the SPI/GPIO devices and
+blank the panel). It starts on boot and restarts on failure.
+
+In container mode the same commands manage `domogotchi-docker.service`, and
+`systemctl list-timers domogotchi-update.timer` shows the daily image update.
 
 Logs are also written to `/var/log/domogotchi/domogotchi.log` by default with
 rotation. Use `logging.format: json` for structured JSON logs.
@@ -96,19 +111,23 @@ domogotchi doctor --config /etc/domogotchi/config.yaml [--no-mqtt] [--json]
 domogotchi characters --config /etc/domogotchi/config.yaml
 domogotchi render --emotion happy --character cat --mode pet --output frame.png
 domogotchi preview --out preview --character all --mode pet --emotion all
-domogotchi display-test --config /etc/domogotchi/config.yaml [--pattern all]
+domogotchi display-test --config /etc/domogotchi/config.yaml [--pattern all] [--model v2|v3|v4]
 domogotchi blank-display --config /etc/domogotchi/config.yaml [--settle 1]
 domogotchi discovery --config /etc/domogotchi/config.yaml
 domogotchi version
 ```
 
-`doctor` checks Python/package versions, SPI/GPIO dependencies, SPI device,
-hardware groups, runtime state path, locale, character packs, battery provider,
-time zone and MQTT TCP reachability. It never prints secrets.
+`doctor` checks Python/package versions, SPI/GPIO dependencies, the SPI device
+and clock, `/dev/gpiochip0` access, the resolved gpiozero pin factory, the lgpio
+working directory, hardware groups, runtime state path, locale, character
+packs, battery provider, time zone and MQTT TCP reachability. It never prints
+secrets.
 
 `display-test` uses the real driver and is intended for a physically connected
 panel. With `display.model: simulator` it writes test patterns to PNG files
-instead.
+instead. `--model v2|v3|v4` overrides the configured revision for that run, so
+each HAT revision can be tried without editing `config.yaml`; the command
+prints the model, driver module and SPI clock it used.
 
 `blank-display` drives the panel white and puts it in deep sleep, for when you
 want the screen blank without running the app. `domogotchi run` already blanks
@@ -117,7 +136,7 @@ the panel in-process before painting its first frame. With
 
 ## Upgrade
 
-The installer is idempotent and is the supported upgrade path:
+Native mode: the installer is idempotent and is the supported upgrade path:
 
 ```bash
 cd /path/to/domogotchi
@@ -137,12 +156,20 @@ sudo /opt/domogotchi/venv/bin/python -m pip install --no-deps --upgrade /path/to
 sudo systemctl restart domogotchi
 ```
 
+Container mode: `sudo domogotchi-update` (also runs daily) pulls the new image,
+keeps the running one as `:previous` and rolls back if the new container does
+not come up. Change the followed tag in `/etc/domogotchi/container.env`. See
+[Docker](docker.md).
+
 ## Uninstall
 
 ```bash
-sudo ./scripts/uninstall.sh           # removes app + service, keeps config/state/logs
-sudo ./scripts/uninstall.sh --purge   # also removes config/state/logs and the service account
+sudo ./scripts/uninstall.sh           # removes app + service (native or container), keeps config/state/logs
+sudo ./scripts/uninstall.sh --purge   # also removes config/state/logs, the service account and the container image
 ```
+
+The uninstaller detects both modes: it stops and removes the container unit
+and update timer as well as the native unit.
 
 SPI/I2C enablement in `config.txt` is left in place; disable it with
 `raspi-config` if desired. The installer made a backup at

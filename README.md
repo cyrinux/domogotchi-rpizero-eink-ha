@@ -53,9 +53,9 @@ required.
 - **Desktop simulator**: exact production frames, live local web preview, PNG
   snapshots, simulated MQTT disconnects, arbitrary resolutions, every character
   pack and no GPIO/SPI dependency.
-- **Operations**: idempotent installer/uninstaller, hardened systemd unit,
-  diagnostics, structured logs, graceful shutdown, automatic MQTT reconnection
-  and rediscovery after Home Assistant restarts.
+- **Operations**: idempotent installer/uninstaller (native or Docker payload),
+  hardened systemd unit, diagnostics, structured logs, graceful shutdown,
+  automatic MQTT reconnection and rediscovery after Home Assistant restarts.
 - **Extensible**: display drivers, renderer, characters, emotion engine, rule
   evaluation, MQTT transport, discovery, notifications, hardware telemetry,
   battery providers and simulator are separate concerns with documented
@@ -135,7 +135,28 @@ Before starting, validate and diagnose:
 ```
 
 See [installation](docs/installation.md), [hardware](docs/hardware.md) and
-[troubleshooting](docs/troubleshooting.md). Do not require Docker on the Pi.
+[troubleshooting](docs/troubleshooting.md).
+
+### Install as a container (optional)
+
+Like pwnagotchi, Domogotchi can run as a Docker container, so updating is a
+`docker pull` instead of a reflash. The image is built for **ARMv6**
+(`linux/arm/v6`), because Debian armhf and the usual `python` images are
+arm/v7 and crash on the original Zero W.
+
+```bash
+sudo ./scripts/install.sh --docker
+```
+
+This installs `docker.io`, the container unit and a daily update timer, and
+either loads a `docker save` tarball (`--container-tar`) or pulls
+`domogotchi:latest`. See [Docker](docs/docker.md) for the image architecture,
+the run contract and updates/rollback. The native install above stays the
+simplest path and needs no container runtime.
+
+> The container has not been validated on physical hardware by this
+> repository. It is built and smoke-tested (under qemu) in CI; on the device,
+> `docker run … version` and `validate-config` are the first checks.
 
 ### Pre-seeded SD card image
 
@@ -238,6 +259,7 @@ Critical alerts override manual modes, sleep mode and quiet hours.
 - [Home health score](docs/health-score.md)
 - [Simulator](docs/simulator.md)
 - [Installation and operations](docs/installation.md)
+- [Docker payload](docs/docker.md)
 - [SD card image builder](docs/sdcard-image.md)
 - [Troubleshooting](docs/troubleshooting.md)
 
@@ -271,8 +293,9 @@ examples/             YAML configs, Home Assistant package and blueprints
 characters/           example custom character pack assets
 assets/               generated previews of the original character art
 docs/                 architecture, hardware, configuration, MQTT, operations
-scripts/              installer/uninstaller, raw image builder, asset generation
-systemd/              hardened service unit
+docker/               ARMv6 application image and the Raspbian trixie base image
+scripts/              installer/uninstaller, updater, image builder/provisioner, assets
+systemd/              native unit, container unit, daily update timer
 .github/workflows/    CI
 ```
 

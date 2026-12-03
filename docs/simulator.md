@@ -96,7 +96,8 @@ docker run --rm -p 8080:8080 domogotchi-sim
 ```
 
 or `docker compose up --build`. The image runs `domogotchi simulate --no-mqtt`
-and exposes port 8080. Docker is not required on the Raspberry Pi.
+and exposes port 8080. This is a development convenience; the device itself
+can also run the application in a container, see [Docker](docker.md).
 
 ## Tests
 

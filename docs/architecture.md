@@ -139,11 +139,20 @@ state topics or error messages.
 
 ## Deployment
 
-A systemd unit runs as the unprivileged `domogotchi` account with supplementary
-`gpio` and `spi` groups. The install script provisions SPI, a read-only
-application tree in `/opt/domogotchi`, configuration in `/etc/domogotchi` and
-runtime state in `/var/lib/domogotchi`. No Docker is required on the Pi. A
-container image exists only for desktop simulator development.
+Two deployment modes share the same code, configuration and MQTT contract:
+
+- **Native** (default): a systemd unit runs as the unprivileged `domogotchi`
+  account with supplementary `gpio`, `spi` and `i2c` groups. The install script
+  provisions SPI, an application tree in `/opt/domogotchi`, configuration in
+  `/etc/domogotchi` and runtime state in `/var/lib/domogotchi`.
+- **Container** (`install.sh --docker`): the application ships as a
+  `linux/arm/v6` Docker image, like pwnagotchi did, so an update is `docker
+  pull` instead of a reflash. The container unit runs with host networking and
+  only the GPIO/SPI/I2C devices, a read-only filesystem and the same
+  `/etc/domogotchi` and `/var/lib/domogotchi` mounts. See [Docker](docker.md).
+
+Docker is optional; the native path needs no container runtime. A separate
+container image still exists for desktop simulator development.
 
 ## Testing strategy
 

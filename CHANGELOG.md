@@ -29,6 +29,19 @@ semantic versioning.
 
 ### Added
 
+- Docker payload: a `linux/arm/v6` application image (`docker/Dockerfile`) built
+  on a self-built Raspbian trixie base (`docker/base/`), because Debian armhf and
+  the official `python` images are arm/v7 and crash on the ARMv6 Zero W.
+- `install.sh --docker` installs the host side (docker.io, groups,
+  `/etc/domogotchi`, `/var/lib/domogotchi`, SPI/I2C, container unit, daily update
+  timer) and loads or pulls the image; `uninstall.sh` mirrors it.
+- `systemd/domogotchi-docker.service` (host networking, GPIO/SPI/I2C devices,
+  read-only rootfs, lgpio working directory) and the update units.
+- `scripts/domogotchi-update` pulls the image, keeps the running one as
+  `:previous`, restarts, and rolls back if the new container does not come up
+  within 90 s; `domogotchi-update.timer` runs it daily.
+- `DOMOGOTCHI_CONTAINER=1` logging mode: stdout only, no unusable log file.
+- `docs/docker.md`.
 - `display.spi_max_speed_hz` (default 2 MHz on V2, 4 MHz on V3/V4) and
   `epdconfig.configure_spi(bus, device, max_speed_hz)`.
 - `domogotchi display-test --model v2|v3|v4` to try each panel revision without
