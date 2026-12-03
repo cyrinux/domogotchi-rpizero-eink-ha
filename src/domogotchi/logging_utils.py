@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.handlers
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,7 +52,18 @@ def setup_logging(
     *,
     secrets: Iterable[str] = (),
     level_override: Optional[str] = None,
+    container: Optional[bool] = None,
 ) -> None:
+    """Configure the root logger.
+
+    ``container`` (default: ``DOMOGOTCHI_CONTAINER=1`` in the environment)
+    disables the configured log file so the container logs to stdout/stderr
+    only, which Docker captures into the systemd journal; a read-only
+    filesystem would otherwise warn about an unwritable /var/log on every
+    start.
+    """
+    if container is None:
+        container = os.environ.get("DOMOGOTCHI_CONTAINER") == "1"
     config = config or LoggingConfig()
     level_name = level_override or config.level
     level = getattr(logging, str(level_name).upper(), logging.INFO)
@@ -72,7 +84,7 @@ def setup_logging(
     stream.setFormatter(formatter)
     stream.addFilter(secret_filter)
     root.addHandler(stream)
-    if config.file:
+    if config.file and not container:
         path = Path(config.file)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)

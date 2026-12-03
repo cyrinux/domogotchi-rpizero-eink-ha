@@ -1,0 +1,37 @@
+[Unit]
+Description=Domogotchi smart home virtual pet (container)
+Documentation=https://github.com/cyrinux/domogotchi-rpizero-eink-ha
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+# Never run the native service and the container at the same time.
+Conflicts=domogotchi.service
+Before=domogotchi.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/domogotchi/container.env
+Environment=IMAGE=domogotchi
+Environment=TAG=latest
+# Host networking is required for Wi-Fi RSSI (/proc/net/wireless) and the
+# hostname; the container only needs the GPIO/SPI/I2C character devices.
+#
+# If the panel misbehaves inside the container, try --privileged once (what
+# pwnagotchi used) to separate driver problems from device-access problems.
+ExecStartPre=-/usr/bin/docker rm -f domogotchi
+ExecStart=/usr/bin/docker run --rm --name domogotchi --network host \
+  --device /dev/spidev0.0 --device /dev/gpiochip0 --device /dev/gpiomem --device /dev/i2c-1 \
+  --group-add 997 --group-add 998 --group-add 999 \
+  --user 997:997 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /run/domogotchi -e LG_WD=/run/domogotchi -e GPIOZERO_PIN_FACTORY=lgpio \
+  -v /etc/domogotchi:/etc/domogotchi:ro -v /var/lib/domogotchi:/var/lib/domogotchi \
+  --env-file /etc/domogotchi/secrets.env ${IMAGE}:${TAG}
+ExecStop=/usr/bin/docker stop --time 20 domogotchi
+Restart=always
+RestartSec=10
+TimeoutStopSec=40
+SyslogIdentifier=domogotchi
+
+[Install]
+WantedBy=multi-user.target

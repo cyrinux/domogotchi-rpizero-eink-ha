@@ -1,0 +1,17 @@
+[Unit]
+Description=Update the Domogotchi container image
+Documentation=https://github.com/cyrinux/domogotchi-rpizero-eink-ha
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+# Only meaningful where the container is the payload.
+ConditionPathExists=/etc/domogotchi/container.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/domogotchi/container.env
+Environment=DOMOGOTCHI_RUN_CONTRACT=1
+ExecStart=/usr/local/bin/domogotchi-update
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

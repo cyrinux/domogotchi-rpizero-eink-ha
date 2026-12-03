@@ -1,0 +1,98 @@
+"""Static checks on the container build files (no docker daemon required)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def test_base_builder_targets_raspbian_trixie_armhf():
+    script = read("docker/base/build-rootfs.sh")
+    assert "mmdebstrap" in script
+    assert "--variant=minbase" in script
+    assert '--architectures="$ARCH"' in script
+    assert 'ARCH="armhf"' in script
+    assert "raspbian.raspberrypi.com/raspbian" in script
+    assert "binfmt_misc/qemu-arm" in script
+
+
+def test_base_builder_installs_the_same_runtime_as_the_installer():
+    installer = read("scripts/install.sh")
+    base = read("docker/base/build-rootfs.sh")
+    app = read("docker/Dockerfile")
+    for package in (
+        "python3-pil",
+        "python3-yaml",
+        "python3-spidev",
+        "python3-gpiozero",
+        "python3-lgpio",
+        "python3-rpi-lgpio",
+        "python3-paho-mqtt",
+    ):
+        assert package in installer, package
+        assert package in app, package
+    assert "python3-smbus2" in base and "python3-smbus2" in app
+
+
+def test_base_dockerfile_imports_the_rootfs_as_scratch():
+    text = read("docker/base/Dockerfile")
+    assert "FROM scratch" in text
+    assert "ADD ${ROOTFS} /" in text
+    assert "--platform linux/arm/v6" in text
+
+
+def test_app_dockerfile_is_arm_v6_ready_and_non_root():
+    text = read("docker/Dockerfile")
+    # The base carries armv6 userspace; never `FROM python` (arm/v7 only).
+    assert "FROM domogotchi-base" in text
+    assert "python:" not in text.replace("python3", "")
+    assert "USER domogotchi" in text
+    assert 'ENTRYPOINT ["domogotchi"]' in text
+    assert 'CMD ["run", "--config", "/etc/domogotchi/config.yaml"]' in text
+    assert "DOMOGOTCHI_CONTAINER=1" in text
+    assert "LG_WD=/run/domogotchi" in text
+    assert "GPIOZERO_PIN_FACTORY=lgpio" in text
+
+
+def test_app_dockerfile_wheel_is_the_last_layer():
+    text = read("docker/Dockerfile")
+    wheel_copy = text.index("COPY ${WHEEL}")
+    pip_install = text.index("pip install")
+    # Dependencies come before the wheel, so an update pulls only the last
+    # (tiny) layer.
+    assert text.index("apt-get install") < wheel_copy < pip_install
+    assert text[wheel_copy:].count("COPY") >= 1
+
+
+def test_app_dockerfile_uses_a_pinned_base_tag():
+    text = read("docker/Dockerfile")
+    assert "FROM domogotchi-base:trixie" in text
+
+
+def test_installer_can_deploy_the_container():
+    script = read("scripts/install.sh")
+    for fragment in (
+        "--docker",
+        "docker.io",
+        "container.env",
+        'CONTAINER_SERVICE_NAME="domogotchi-docker"',
+        "domogotchi-update.timer",
+        "--container-tar",
+    ):
+        assert fragment in script, fragment
+
+
+def test_uninstaller_mirrors_the_container_install():
+    script = read("scripts/uninstall.sh")
+    for fragment in (
+        "domogotchi-docker",
+        "domogotchi-update.timer",
+        "/usr/local/bin/domogotchi-update",
+        "docker image prune",
+    ):
+        assert fragment in script, fragment

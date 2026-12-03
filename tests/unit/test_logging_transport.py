@@ -109,3 +109,22 @@ def test_mqttv5_connect_subscribes_without_retained_commands(monkeypatch):
         for call in calls
         if isinstance(call, tuple)
     )
+
+
+def test_container_logging_mode_keeps_stdout_without_a_log_file(tmp_path, caplog):
+    """The container image logs to stdout (systemd journal) only."""
+    log_file = tmp_path / "domogotchi.log"
+    config = load_config_from_dict({"logging": {"file": str(log_file)}}).logging
+    with caplog.at_level(logging.WARNING):
+        setup_logging(config, container=True)
+    # No file handler is installed, and no "cannot open log file" warning.
+    assert not log_file.exists()
+    assert "cannot open log file" not in caplog.text
+    logging.getLogger().handlers.clear()
+
+
+def test_container_logging_still_respects_an_explicit_null_file(tmp_path):
+    config = load_config_from_dict({"logging": {"file": None}}).logging
+    setup_logging(config, container=True)
+    assert config.file is None
+    logging.getLogger().handlers.clear()

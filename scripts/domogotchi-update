@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Pull the Domogotchi application image, restart the container if the image
+# changed, and roll back if the new container does not come up.
+#
+# Runs from systemd/domogotchi-update.service (daily timer), or by hand:
+#   sudo domogotchi-update
+#   sudo domogotchi-update --force     # restart even if the digest is unchanged
+#
+# Configuration comes from /etc/domogotchi/container.env (IMAGE, TAG).  The
+# running image is tagged :previous before a restart; if the container is not
+# up within DOMOGOTCHI_HEALTH_TIMEOUT_SECONDS, the :previous image is restored
+# and the service restarted again.  Exit status is non-zero when the pull
+# failed or a rollback happened, so the timer shows a failed unit.
+
+set -euo pipefail
+
+CONTAINER_ENV="${DOMOGOTCHI_CONTAINER_ENV:-/etc/domogotchi/container.env}"
+SERVICE="${DOMOGOTCHI_DOCKER_SERVICE:-domogotchi-docker}"
+HEALTH_TIMEOUT="${DOMOGOTCHI_HEALTH_TIMEOUT_SECONDS:-90}"
+POLL_SECONDS="${DOMOGOTCHI_POLL_SECONDS:-5}"
+SETTLE_SECONDS="${DOMOGOTCHI_SETTLE_SECONDS:-2}"
+FORCE=0
+
+log() { printf '%s [domogotchi-update] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+die() { log "ERROR: $*"; exit 1; }
+
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    -h|--help)
+      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) die "unknown option: $arg (see --help)" ;;
+  esac
+done
+
+[ -f "$CONTAINER_ENV" ] || die "missing ${CONTAINER_ENV} (run install.sh --docker)"
+# shellcheck disable=SC1090
+. "$CONTAINER_ENV"
+: "${IMAGE:=domogotchi}"
+: "${TAG:=latest}"
+REF="${IMAGE}:${TAG}"
+PREV="${IMAGE}:previous"
+
+running_digest() {
+  docker inspect --format '{{.Image}}' domogotchi 2>/dev/null || true
+}
+
+container_up() {
+  local state
+  state="$(docker inspect --format '{{.State.Running}}' domogotchi 2>/dev/null || true)"
+  # `docker inspect` exits non-zero while the container does not exist yet;
+  # that must read as "not up", not abort the polling loop.
+  systemctl is-active --quiet "$SERVICE" 2>/dev/null && [ "$state" = "true" ]
+}
+
+wait_until_up() {
+  local waited=0
+  while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
+    sleep "$POLL_SECONDS"
+    waited=$(( waited + POLL_SECONDS ))
+    if container_up; then
+      log "container is up after ${waited}s"
+      return 0
+    fi
+  done
+  return 1
+}
+
+restart_service() {
+  systemctl restart "$SERVICE" || die "could not restart ${SERVICE}"
+  if [ "$SETTLE_SECONDS" -gt 0 ]; then sleep "$SETTLE_SECONDS"; fi
+}
+
+rollback() {
+  log "rolling back to ${PREV}"
+  docker tag "$PREV" "$REF"
+  docker stop --time 20 domogotchi >/dev/null 2>&1 || true
+  restart_service || true
+  if wait_until_up; then
+    log "rolled back to the previous image; the panel still shows the old version"
+    return 0
+  fi
+  log "ERROR: rollback container also failed to start; check: journalctl -u ${SERVICE}"
+  return 1
+}
+
+before="$(running_digest)"
+log "current running image: ${before:-<none>} (${REF})"
+
+if ! docker pull "$REF" 2>&1 | tee /dev/null; then
+  die "docker pull ${REF} failed; keeping the running version"
+fi
+after="$(docker image inspect --format '{{.Id}}' "$REF" 2>/dev/null || true)"
+log "pulled image: ${after:-<unknown>}"
+
+# Keep the image the healthy container is running, before anything is
+# restarted and before `docker image prune` could remove it.
+if [ -n "$before" ]; then
+  if docker image inspect "$before" >/dev/null 2>&1; then
+    docker tag "$before" "$PREV"
+  else
+    log "WARNING: the running image has no local copy; no ${PREV} tag for a rollback"
+  fi
+fi
+
+if [ -n "$before" ] && [ "$before" = "$after" ] && [ "$FORCE" -eq 0 ]; then
+  log "already up to date (${REF}); nothing to do"
+  docker image prune -f >/dev/null 2>&1 || true
+  exit 0
+fi
+
+restart_service
+if wait_until_up; then
+  log "update complete: ${REF} is running"
+  docker image prune -f >/dev/null 2>&1 || true
+  exit 0
+fi
+
+if rollback; then
+  exit 1
+fi
+exit 2

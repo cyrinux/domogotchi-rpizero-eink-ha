@@ -1,4 +1,4 @@
-.PHONY: help install-dev test lint format snapshots simulate render preview integration check clean build image
+.PHONY: help install-dev test lint format snapshots simulate render preview integration check clean build wheel image provision
 
 help:
 	@printf "Domogotchi development targets:\n"
@@ -13,6 +13,10 @@ help:
 	@printf "  make integration   run Mosquitto integration tests (needs mosquitto)\n"
 	@printf "  make check         lint + tests\n"
 	@printf "  make build         build sdist and wheel\n"
+	@printf "  make wheel         build the release wheel with the git tag version\n"
+	@printf "  make image         build the generic, credential-free SD image\n"
+	@printf "  make provision     inject Wi-Fi/MQTT/login into IMAGE=...\n"
+	@printf "  make docker        build the ARMv6 application image\n"
 
 install-dev:
 	python3 -m venv .venv
@@ -50,8 +54,19 @@ check: lint test
 build:
 	.venv/bin/python -m build
 
+wheel:
+	PYTHON=.venv/bin/python ./scripts/build-release-wheel.sh
+
+# Build the generic SD image (no credentials; provision it with `make provision`).
 image:
-	./scripts/build-image.sh --output domogotchi-raspios-lite.img
+	./scripts/build-image.sh --generic --output domogotchi-generic.img
+
+# Usage: make provision IMAGE=domogotchi-generic.img DISPLAY_MODEL=v2 WIFI_SSID=...
+provision:
+	./scripts/provision-image.sh IMAGE='$(IMAGE)' DISPLAY_MODEL='$(DISPLAY_MODEL)'
+
+docker:
+	docker build --platform linux/arm/v6 -t domogotchi:latest .
 
 clean:
-	rm -rf .pytest_cache .ruff_cache .preview simulator-frames build dist *.egg-info
+	rm -rf .pytest_cache .ruff_cache .preview simulator-frames build dist *.egg-info domogotchi-generic.img*
