@@ -154,6 +154,13 @@ config says `log_dest file /tmp/pytest-…/mosquitto.log` cannot open that file
 5-second timeout in every integration test. The tests now log to stdout
 (`log_dest stdout`), so no writable path is needed.
 
+strace on the runner showed the second cause: `openat(".../m.conf", O_RDONLY) =
+-EACCES` for a file owned by the same user — Ubuntu's mosquitto package drops
+privileges to the `mosquitto` account (it is a system daemon), so pytest's
+mode-0700 `tmp_path` is unreadable to it. The integration tests now widen the
+mode of the tmp tree and the config to `o+rX` before starting a broker
+(`_make_readable()`); the files contain only throwaway test credentials.
+
 The broker helpers also fail fast with mosquitto's own stderr and exit status
 when the broker exits early, and refuse a listener that belongs to another
 process (a stale broker from a previous test would otherwise "start" while it

@@ -31,14 +31,16 @@ def test_test_brokers_do_not_write_log_files():
     mosquitto exits before listening (the GitHub Actions failure). Brokers in
     the integration tests must log to stdout instead.
     """
+    import re
+
     path = ROOT / "tests" / "integration" / "test_mosquitto.py"
+    text = path.read_text(encoding="utf-8")
+    # Quoted config directives, ignoring any trailing inline comment.
     directives = [
-        line.strip().strip('",')
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip().startswith(("log_dest", '"log_dest'))
+        match.group(1).strip() for match in re.finditer(r'"\s*(log_dest[^"]*?)\s*(?:#.*)?"', text)
     ]
-    assert "log_dest stdout".replace(" ", "") in [d.replace(" ", "") for d in directives]
-    assert not any(d.startswith("log_dest file") for d in directives), directives
+    assert directives, "no log_dest directives found"
+    assert set(directives) == {"log_dest stdout"}, directives
 
 
 mosquitto = pytest.importorskip("shutil").which("mosquitto")
@@ -88,3 +90,26 @@ def test_wait_does_not_accept_a_foreign_listener(tmp_path):
     finally:
         first.terminate()
         first.wait(timeout=5)
+
+
+def test_make_readable_opens_the_path_to_other_users(tmp_path):
+    """Ubuntu's mosquitto drops privileges, so 0700 test dirs become EACCES.
+
+    CI showed `openat(".../m.conf", O_RDONLY) = -1 EACCES` even though the
+    broker ran as the same user: the tmp tree was mode 0700 and the process
+    had dropped to the "mosquitto" account. start_broker() widens the mode.
+    """
+    mosquitto_mod = pytest.importorskip("test_mosquitto")
+    directory = tmp_path / "a" / "b"
+    directory.mkdir(parents=True)
+    for path in (tmp_path, tmp_path / "a", directory):
+        path.chmod(0o700)
+    config = directory / "mosquitto.conf"
+    config.write_text("listener 0 127.0.0.1\n", encoding="utf-8")
+    config.chmod(0o600)
+
+    mosquitto_mod._make_readable(config)
+
+    for path in (tmp_path, tmp_path / "a", directory):
+        assert path.stat().st_mode & 0o001, f"{path} must be traversable"
+    assert config.stat().st_mode & 0o004, "config must be readable"

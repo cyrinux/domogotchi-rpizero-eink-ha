@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -96,3 +100,32 @@ def test_uninstaller_mirrors_the_container_install():
         "docker image prune",
     ):
         assert fragment in script, fragment
+
+
+def test_scripts_are_executable_in_git():
+    """CI runs these with sudo/exec; mode 644 fails with "Permission denied"."""
+
+    result = subprocess.run(
+        ["git", "ls-files", "-s", "scripts", "docker", ".forgejo", ".github"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.skip("not a git checkout")
+    problems = []
+    for line in result.stdout.splitlines():
+        mode, _, _, path = line.split(maxsplit=3)
+        if path.endswith((".sh", ".py")) or path.startswith("scripts/"):
+            if not os.access(ROOT / path, os.X_OK):
+                problems.append(path)
+            if mode == "100644" and path.startswith(("scripts/", "docker/")):
+                problems.append(f"{path} (mode {mode})")
+    assert not problems, problems
+
+
+def test_base_builder_is_invoked_as_an_executable_by_ci():
+    """The base job runs `sudo ./docker/base/build-rootfs.sh` directly."""
+    text = read(".github/workflows/container.yml")
+    assert "sudo ./docker/base/build-rootfs.sh" in text

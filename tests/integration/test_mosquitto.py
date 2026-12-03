@@ -6,6 +6,7 @@ installs it explicitly; they are also runnable on a desktop with Mosquitto.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import socket
@@ -41,11 +42,7 @@ def broker(tmp_path_factory):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
                 "persistence false",
-                # Log to stdout: a log_dest file inside pytest's tmp dir is
-                # not writable by the broker when the tests run as root (CI
-                # runners), because mosquitto drops to the "mosquitto" user;
-                # mosquitto then exits before listening.
-                "log_dest stdout",
+                "log_dest stdout",  # see _make_readable(): no writable path needed
             ]
         ),
         encoding="utf-8",
@@ -164,8 +161,28 @@ def _wait_port(port: int, timeout: float, process=None) -> None:
     )
 
 
+def _make_readable(path) -> None:
+    """Let the broker read its own files whatever user it ends up as.
+
+    Ubuntu's mosquitto package drops privileges to the "mosquitto" user (it
+    serves as a system daemon, so the drop also happens for non-root callers).
+    pytest's tmp_path is mode 0700, so the broker then hits EACCES on its own
+    config file — the GitHub Actions failure. Granting o+rX is harmless here:
+    the files hold no secrets beyond throwaway test credentials.
+    """
+    path = Path(path)
+    for parent in reversed(path.parents):
+        try:
+            parent.chmod(parent.stat().st_mode | 0o001)
+        except OSError:
+            continue
+    with contextlib.suppress(OSError):
+        path.chmod(path.stat().st_mode | 0o004)
+
+
 def start_broker(config_file, port: int, timeout: float = 5.0):
     """Start mosquitto with the given config and wait for its listener."""
+    _make_readable(config_file)
     process = subprocess.Popen(
         [MOSQUITTO, "-c", str(config_file)],
         stdout=subprocess.DEVNULL,
@@ -432,11 +449,7 @@ def _start_broker(directory, port):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous true",
                 "persistence false",
-                # Log to stdout: a log_dest file inside pytest's tmp dir is
-                # not writable by the broker when the tests run as root (CI
-                # runners), because mosquitto drops to the "mosquitto" user;
-                # mosquitto then exits before listening.
-                "log_dest stdout",
+                "log_dest stdout",  # see _make_readable(): no writable path needed
             ]
         ),
         encoding="utf-8",
@@ -513,11 +526,7 @@ def _start_tls_broker(directory, port):
                 "cafile " + str(cert),
                 "certfile " + str(cert),
                 "keyfile " + str(key),
-                # Log to stdout: a log_dest file inside pytest's tmp dir is
-                # not writable by the broker when the tests run as root (CI
-                # runners), because mosquitto drops to the "mosquitto" user;
-                # mosquitto then exits before listening.
-                "log_dest stdout",
+                "log_dest stdout",  # see _make_readable(): no writable path needed
             ]
         ),
         encoding="utf-8",
@@ -590,15 +599,12 @@ def test_ipv6_broker_connection(tmp_path, clock):
             [
                 f"listener {port} ::1",
                 "allow_anonymous true",
-                # Log to stdout: a log_dest file inside pytest's tmp dir is
-                # not writable by the broker when the tests run as root (CI
-                # runners), because mosquitto drops to the "mosquitto" user;
-                # mosquitto then exits before listening.
-                "log_dest stdout",
+                "log_dest stdout",  # see _make_readable(): no writable path needed
             ]
         ),
         encoding="utf-8",
     )
+    _make_readable(config_file)
     process = subprocess.Popen(
         [MOSQUITTO, "-c", str(config_file)],
         stdout=subprocess.DEVNULL,
@@ -662,11 +668,7 @@ def test_authenticated_broker(tmp_path, clock):
                 f"listener {port} 127.0.0.1",
                 "allow_anonymous false",
                 "password_file " + str(password_file),
-                # Log to stdout: a log_dest file inside pytest's tmp dir is
-                # not writable by the broker when the tests run as root (CI
-                # runners), because mosquitto drops to the "mosquitto" user;
-                # mosquitto then exits before listening.
-                "log_dest stdout",
+                "log_dest stdout",  # see _make_readable(): no writable path needed
             ]
         ),
         encoding="utf-8",

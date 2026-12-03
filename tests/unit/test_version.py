@@ -92,20 +92,30 @@ def test_release_wheel_carries_the_tagged_version(tmp_path):
     assert __version__ == "0.1.0"
 
 
+def _head_sha() -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
         ("v1.2.3", "1.2.3"),
         ("1.2.3", "1.2.3"),
-        # `git describe --tags --always` in a repository without tags.
-        ("8be2ed7", "0.1.0.dev0+8be2ed7"),
-        ("8be2ed7-dirty", "0.1.0.dev0+8be2ed7.dirty"),
         # `git describe --tags` with commits after the tag.
         ("v1.2.3-4-g8be2ed7", "1.2.3.post4+g8be2ed7"),
-        ("not a version!!", "0.1.0.dev0+8be2ed7"),
     ],
 )
-def test_release_wheel_accepts_every_git_describe_shape(tmp_path, raw, expected):
+def test_release_wheel_accepts_tagged_git_describe_shapes(tmp_path, raw, expected):
+    if not (ROOT / ".venv" / "bin" / "python").is_file():
+        pytest.skip("no .venv to provide build tools")
     """CI passes `git describe --tags --always`; a bare SHA is not PEP 440.
 
     This broke the container workflow: setuptools rejected `version = 8be2ed7`
@@ -168,3 +178,38 @@ def test_release_wheel_prints_a_captureable_release_version(tmp_path):
     assert captured == "0.1.0.dev0+8be2ed7"
     # Printed last, so the workflows' `sed … | tail -1` picks exactly this.
     assert result.stdout.splitlines()[-1] == lines[0]
+
+
+@pytest.mark.parametrize("raw_template", ["{sha}", "{sha}-dirty", "not a version!!"])
+def test_release_wheel_normalises_untagged_git_describe(tmp_path, raw_template):
+    """Without tags `git describe --tags --always` returns a bare SHA.
+
+    This is what broke the container workflow: setuptools rejected
+    `version = 8be2ed7` with "project.version must be pep440".
+    """
+    if not (ROOT / ".venv" / "bin" / "python").is_file():
+        pytest.skip("no .venv to provide build tools")
+    sha = _head_sha()
+    raw = raw_template.format(sha=sha)
+    result = subprocess.run(
+        [
+            str(ROOT / "scripts" / "build-release-wheel.sh"),
+            "--version",
+            raw,
+            "--out",
+            str(tmp_path),
+            "--python",
+            str(ROOT / ".venv" / "bin" / "python"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-1500:]
+    names = {path.name for path in tmp_path.glob("domogotchi-*.whl")}
+    expected = (
+        f"domogotchi-0.1.0.dev0+{sha}{'.dirty' if raw.endswith('-dirty') else ''}-py3-none-any.whl"
+    )
+    assert expected in names, names
