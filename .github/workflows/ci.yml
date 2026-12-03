@@ -73,20 +73,18 @@ jobs:
       - name: Diagnose the Mosquitto environment
         run: |
           set -x
-          sudo aa-status 2>&1 | grep -i mosquitto || true
-          echo "--- profile file:"
-          sudo cat /etc/apparmor.d/usr.sbin.mosquitto 2>/dev/null | head -40 || echo "absent"
-          echo "--- config under /etc/mosquitto (written as root):"
-          sudo mkdir -p /etc/mosquitto/diag
-          printf 'listener 18837 127.0.0.1\nallow_anonymous true\nlog_dest stdout\n' | sudo tee /etc/mosquitto/diag/m.conf >/dev/null
-          sudo chmod 644 /etc/mosquitto/diag/m.conf
-          timeout 2 mosquitto -c /etc/mosquitto/diag/m.conf 2>&1 | head -4 || true
-          echo "--- with password_file under /etc/mosquitto:"
-          sudo mosquitto_passwd -b -c /etc/mosquitto/diag/passwords pet secret
-          printf 'listener 18838 127.0.0.1\nallow_anonymous false\npassword_file /etc/mosquitto/diag/passwords\n' | sudo tee /etc/mosquitto/diag/auth.conf >/dev/null
-          sudo chmod 644 /etc/mosquitto/diag/auth.conf /etc/mosquitto/diag/passwords
-          timeout 2 mosquitto -c /etc/mosquitto/diag/auth.conf 2>&1 | head -4 || true
-          sudo rm -rf /etc/mosquitto/diag
+          echo "--- the packaged config, untouched:"
+          timeout 2 mosquitto -c /etc/mosquitto/mosquitto.conf 2>&1 | head -5 || true
+          echo "--- package config exists?"
+          ls -l /etc/mosquitto/ || true
+          echo "--- profile state:"
+          sudo aa-status 2>&1 | sed -n '1,12p' || true
+          sudo find /etc/apparmor.d -iname "*mosquitto*" -o -iname "*usr.sbin*" 2>/dev/null | head -10 || true
+          echo "--- kernel:"
+          uname -r; cat /proc/version || true
+          echo "--- does it work with the default config via -c /etc/mosquitto/mosquitto.conf and no listener?"
+          echo "--- mosquitto without -c (uses /etc/mosquitto/mosquitto.conf):"
+          timeout 2 mosquitto 2>&1 | head -5 || true
 
       - name: Run integration tests
         run: python -m pytest tests/integration -q
