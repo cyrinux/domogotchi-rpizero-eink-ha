@@ -73,18 +73,10 @@ jobs:
       - name: Diagnose the Mosquitto environment
         run: |
           set -x
-          echo "--- the packaged config, untouched:"
-          timeout 2 mosquitto -c /etc/mosquitto/mosquitto.conf 2>&1 | head -5 || true
-          echo "--- package config exists?"
-          ls -l /etc/mosquitto/ || true
-          echo "--- profile state:"
-          sudo aa-status 2>&1 | sed -n '1,12p' || true
-          sudo find /etc/apparmor.d -iname "*mosquitto*" -o -iname "*usr.sbin*" 2>/dev/null | head -10 || true
-          echo "--- kernel:"
-          uname -r; cat /proc/version || true
-          echo "--- does it work with the default config via -c /etc/mosquitto/mosquitto.conf and no listener?"
-          echo "--- mosquitto without -c (uses /etc/mosquitto/mosquitto.conf):"
-          timeout 2 mosquitto 2>&1 | head -5 || true
+          echo "=== the AppArmor profile:"
+          sudo cat /etc/apparmor.d/mosquitto || true
+          echo "=== is it loaded for the binary?"
+          sudo aa-status --verbose 2>&1 | grep -i mosquitto || true
 
       - name: Run integration tests
         run: python -m pytest tests/integration -q
