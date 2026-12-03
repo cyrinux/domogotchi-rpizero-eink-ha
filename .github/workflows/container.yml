@@ -160,15 +160,26 @@ jobs:
       # registers the handlers system-wide.
       - name: Register qemu-arm binfmt on the host
         run: |
+          set -x
           sudo docker run --privileged --rm tonistiigi/binfmt --install arm/v6
-          ls /proc/sys/fs/binfmt_misc/ | grep -i qemu || true
+          echo "--- registered handlers:"
+          ls /proc/sys/fs/binfmt_misc/
+          for f in /proc/sys/fs/binfmt_misc/*; do
+            [ -f "$f" ] && grep -l . "$f" >/dev/null 2>&1 && { echo "== $f"; cat "$f" 2>/dev/null | head -4; }
+          done
+          echo "--- qemu binaries:"; ls /usr/bin/qemu-* 2>/dev/null | head
+          echo "--- mmdebstrap binfmt check:"; mmdebstrap --version 2>/dev/null || true
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Install mmdebstrap
         run: |
           sudo apt-get update
-          sudo apt-get install -y mmdebstrap debian-archive-keyring binfmt-support
+          sudo apt-get install -y mmdebstrap debian-archive-keyring binfmt-support qemu-user-static
+          # binfmt-support registers qemu-arm via update-binfmts, which is the
+          # name mmdebstrap checks for (tonistiigi/binfmt registers different
+          # names such as qemu-arm-static).
+          sudo update-binfmts --enable qemu-arm || true
 
       - name: Build the Raspbian trixie rootfs
         run: |
