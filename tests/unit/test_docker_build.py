@@ -152,3 +152,21 @@ def test_base_mirror_is_plain_http():
     base = read("docker/base/build-rootfs.sh")
     mirror = next(line for line in base.splitlines() if line.startswith("RASPIAN_MIRROR="))
     assert "https://" not in mirror
+
+
+def test_base_build_verifies_signatures_with_vendored_keys():
+    """Raspbian signs with its own key; Debian's keyring rejects its InRelease.
+
+    Both keys are vendored so builds are reproducible and nothing is installed
+    as [trusted=yes].
+    """
+    script = read("docker/base/build-rootfs.sh")
+    assert "raspbian-archive-keyring.gpg" in script
+    assert "MMDEBSTRAP_ARGS+=(--keyring=" in script
+    assert "signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg" in script
+    directives = [
+        line for line in script.splitlines() if line.lstrip().startswith(("printf", "deb"))
+    ]
+    assert not any("[trusted=yes]" in line for line in directives), directives
+    for key in ("raspbian-archive-keyring.gpg", "raspberrypi-archive-keyring.gpg"):
+        assert (ROOT / "docker" / "base" / key).is_file(), key

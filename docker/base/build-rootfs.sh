@@ -44,7 +44,10 @@ DEBIAN_MIRROR="${DOMOGOTCHI_DEBIAN_MIRROR:-http://deb.debian.org/debian}"
 # Raspberry Pi's own archive, which is where Raspberry Pi OS installs them from;
 # neither Raspbian nor Debian trixie ships them (checked 2026-12-03).
 RPI_ARCHIVE="${DOMOGOTCHI_RPI_ARCHIVE:-http://archive.raspberrypi.com/debian}"
-RASPIAN_KEYRING="${DOMOGOTCHI_RASPIAN_KEYRING:-}"
+# Raspbian signs its suites with its own key (0x9165938D90FDDD2E, the Raspbian
+# archive key), not Debian's. The key is vendored so builds are reproducible
+# and do not depend on fetching it separately.
+RASPIAN_KEYRING="${DOMOGOTCHI_RASPIAN_KEYRING:-${ROOT}/docker/base/raspbian-archive-keyring.gpg}"
 OUTPUT=""
 SKIP_APT=0
 DATE="${DOMOGOTCHI_BASE_DATE:-$(date -u +%Y-%m-%d)}"
@@ -98,10 +101,9 @@ if [ -n "$RASPIAN_KEYRING" ]; then
   [ -s "$RASPIAN_KEYRING" ] || die "missing Raspbian keyring: ${RASPIAN_KEYRING}"
   MMDEBSTRAP_ARGS+=(--keyring="$RASPIAN_KEYRING")
 else
-  # The official Raspberry Pi mirror is not covered by the Debian keyring;
-  # trust it explicitly for this build (the rootfs is only built in CI).
-  MMDEBSTRAP_ARGS+=(--keyring=/usr/share/keyrings/debian-archive-keyring.gpg)
-  warn "no Raspbian keyring given; apt will use [trusted=yes] for ${RASPIAN_MIRROR}"
+  # Without a keyring apt cannot verify Raspbian's InRelease and refuses the
+  # suite ("is not signed"); [trusted=yes] is applied by mmdebstrap instead.
+  warn "no Raspbian keyring given; Raspbian apt sources will be [trusted=yes]"
 fi
 # mmdebstrap runs the target's maintainer scripts under qemu; without the
 # armhf binfmt handler every package postinst fails with "Exec format error".
@@ -135,9 +137,22 @@ fi
 # Packages neither Raspbian nor Debian carry are installed in a second pass,
 # from the Debian pool and from Raspberry Pi's archive (see RPI_ARCHIVE).
 write_extra_sources() {
-  printf 'deb [trusted=yes] %s %s main\n' "$DEBIAN_MIRROR" "$SUITE" \
-    > "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
-  printf 'deb [trusted=yes] %s %s main\n' "$RPI_ARCHIVE" "$SUITE" \
+  # Signature-verified sources: each archive gets its own keyring, so nothing
+  # is installed as [trusted=yes].
+  local keyring_dir="$ROOTFS/usr/share/keyrings"
+  install -d -m 0755 "$keyring_dir"
+  install -m 0644 "${ROOT}/docker/base/raspberrypi-archive-keyring.gpg" \
+    "$keyring_dir/raspberrypi-archive-keyring.gpg"
+  local debian_key=""
+  if [ -s "$DEBIAN_KEYRING" ]; then
+    install -m 0644 "$DEBIAN_KEYRING" "$keyring_dir/debian-archive-keyring.gpg"
+    debian_key="signed-by=/usr/share/keyrings/debian-archive-keyring.gpg"
+  fi
+  : > "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+  printf 'deb %s %s %s main\n' "$debian_key" "$DEBIAN_MIRROR" "$SUITE" \
+    >> "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
+  printf 'deb signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg %s %s main\n' \
+    "$RPI_ARCHIVE" "$SUITE" \
     >> "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
 }
 
