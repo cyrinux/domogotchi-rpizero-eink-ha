@@ -174,13 +174,23 @@ jobs:
       - name: Diagnose apt with the key in the chroot
         run: |
           set -x
-          d="$(mktemp -d)"
-          sudo mmdebstrap --variant=minbase --architectures=armhf \
-            --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
-            --setup-hook="copy-in docker/base/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" \
-            --setup-hook='set -x; ls -l "$1/etc/apt/trusted.gpg.d/"; echo "--- apt-config:"; APT_CONFIG="$MMDEBSTRAP_APT_CONFIG" apt-config dump | grep -i "trusted"; echo "--- sources.list:"; cat "$1/etc/apt/sources.list"' \
-            --setup-hook='exit 1' trixie "$d/rootfs" "deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg] http://raspbian.raspberrypi.com/raspbian/ trixie main" 2>&1 | tail -30 || true
-          sudo rm -rf "$d"
+          for variant in trailing no-trailing sandbox-root; do
+            d="$(mktemp -d)"
+            mkdir -p "$d/kr"
+            cp docker/base/raspbian-archive-keyring.gpg "$d/kr/raspbian.gpg"; chmod 644 "$d/kr/raspbian.gpg"
+            case "$variant" in
+              trailing)     opt='--aptopt=Dir::Etc::TrustedParts "/etc/apt/trusted.gpg.d/"' ;;
+              no-trailing)  opt='--aptopt=Dir::Etc::TrustedParts "/etc/apt/trusted.gpg.d"' ;;
+              sandbox-root) opt='--aptopt=APT::Sandbox::User "root"' ;;
+            esac
+            echo "=== variant: $variant"
+            sudo mmdebstrap --variant=minbase --architectures=armhf "$opt" \
+              --setup-hook='mkdir -p "$1/etc/apt/trusted.gpg.d"' \
+              --setup-hook="copy-in $d/kr/raspbian.gpg /etc/apt/trusted.gpg.d/" \
+              --setup-hook='ls -l "$1/etc/apt/trusted.gpg.d/"' \
+              trixie "$d/rootfs" http://raspbian.raspberrypi.com/raspbian/ 2>&1 | grep -E "NO_PUBKEY|not signed|running apt-get update|Good|signed" | head -4 || true
+            sudo rm -rf "$d"
+          done
 
       - name: Build the Raspbian trixie rootfs
         run: |

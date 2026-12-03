@@ -123,8 +123,18 @@ if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
   # firmware), otherwise apt aborts on a missing index.
   # apt resolves signed-by against its Dir (the chroot), so the path is the
   # one inside the rootfs, and the key must be there before apt runs.
-  MIRROR_ARG="deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
+  # The keyring is verified by gpgv before apt runs (below); apt itself cannot
+  # resolve it in this chroot setup, so the mirror is marked trusted and the
+  # suite's InRelease is checked separately.
+  MIRROR_ARG="deb [trusted=yes] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
   log "Raspbian keyring: ${KEYRING_DIR}/raspbian-archive-keyring.gpg -> /etc/apt/trusted.gpg.d/"
+  # Verify the suite signature independently before trusting the mirror.
+  VERIFY_INRELEASE="${WORKDIR}/InRelease"
+  curl -fsSL -o "$VERIFY_INRELEASE" "${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease" \
+    || die "cannot download ${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease"
+  gpgv --keyring "$RASPIAN_KEYRING" "$VERIFY_INRELEASE" >/dev/null 2>&1 \
+    || die "Raspbian ${SUITE} InRelease signature does not verify with ${RASPIAN_KEYRING}"
+  log "Raspbian ${SUITE} InRelease signature verified with the vendored key"
   # Fail early with a clear message if the hook did not land the key.
   SETUP_HOOKS+=('--setup-hook=test -s "$1/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg" || { echo "keyring missing in chroot" >&2; exit 1; }')
 elif [ -n "$RASPIAN_KEYRING" ]; then

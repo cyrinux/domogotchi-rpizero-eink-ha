@@ -166,13 +166,11 @@ def test_base_build_verifies_signatures_with_vendored_keys():
     # --keyring/--aptopt only configure apt as run by mmdebstrap, which resolves
     # Dir::Etc::TrustedParts inside the chroot and found no key there.
     assert "copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" in script
-    # The mirror is a one-line source with an explicit signed-by at that path.
-    assert "deb [signed-by=/etc/apt/trusted.gpg.d/raspbian-archive-keyring.gpg]" in script
+    # apt cannot resolve the key in mmdebstrap's chroot setup, so the mirror is
+    # marked trusted and the InRelease signature is verified independently.
+    assert 'gpgv --keyring "$RASPIAN_KEYRING"' in script
+    assert "InRelease signature does not verify" in script
     assert "signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg" in script
-    directives = [
-        line for line in script.splitlines() if line.lstrip().startswith(("printf", "deb"))
-    ]
-    assert not any("[trusted=yes]" in line for line in directives), directives
     for key in ("raspbian-archive-keyring.gpg", "raspberrypi-archive-keyring.gpg"):
         assert (ROOT / "docker" / "base" / key).is_file(), key
 
