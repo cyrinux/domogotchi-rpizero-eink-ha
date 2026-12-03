@@ -162,10 +162,12 @@ def test_base_build_verifies_signatures_with_vendored_keys():
     """
     script = read("docker/base/build-rootfs.sh")
     assert "raspbian-archive-keyring.gpg" in script
-    # The key must reach apt *inside* the chroot before the first apt update;
-    # --keyring/--aptopt only configure apt as run by mmdebstrap, which resolves
-    # Dir::Etc::TrustedParts inside the chroot and found no key there.
-    assert "copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" in script
+    # The key must NOT be copied over the raspbian-archive-keyring conffile:
+    # that makes dpkg prompt and abort without a TTY. Verification is by gpgv.
+    assert (
+        "copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" not in script
+    )
+    assert "raspbian-archive-keyring/replace-keyring" not in script  # no debconf guess
     # apt cannot resolve the key in mmdebstrap's chroot setup, so the mirror is
     # marked trusted and the InRelease signature is verified independently.
     assert 'gpgv --keyring "$RASPIAN_KEYRING"' in script
@@ -197,13 +199,12 @@ def test_base_builder_reaches_mmdebstrap_with_stub_tools(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "calls"
-    for tool in ("mmdebstrap", "chroot"):
+    # curl/gpgv stand in for the suite verification step; chroot for the
+    # second install pass; mmdebstrap is recorded for the assertions below.
+    for tool in ("mmdebstrap", "chroot", "curl", "gpgv"):
         path = bindir / tool
-        path.write_text(
-            f'#!/bin/sh\necho "{tool} $*" >> "{calls}"\n'
-            + ("exit 0\n" if tool == "chroot" else ""),
-            encoding="utf-8",
-        )
+        record = f'echo "{tool} $*" >> "{calls}"' if tool == "mmdebstrap" else "true"
+        path.write_text(f"#!/bin/sh\n{record}\nexit 0\n", encoding="utf-8")
         path.chmod(0o755)
     # Keep the repository layout: the script resolves ROOT relative to itself.
     work = tmp_path / "repo"
@@ -229,5 +230,6 @@ def test_base_builder_reaches_mmdebstrap_with_stub_tools(tmp_path):
     assert result.returncode == 0, result.stderr[-1500:]
     mmdeb = calls.read_text(encoding="utf-8") if calls.exists() else ""
     assert "--variant=minbase" in mmdeb
-    assert "--setup-hook=copy-in" in mmdeb
-    assert "raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/" in mmdeb
+    # The suite is verified with gpgv, and the mirror is passed as a one-line
+    # trusted source (no key in the chroot, see the keyring test).
+    assert "deb [trusted=yes]" in mmdeb

@@ -112,30 +112,20 @@ MMDEBSTRAP_ARGS=()
 SETUP_HOOKS=()
 MIRROR_ARG="$RASPIAN_MIRROR"
 if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
-  KEYRING_DIR="${WORKDIR}/keyrings"
-  install -d -m 0755 "$KEYRING_DIR"
-  install -m 0644 "$RASPIAN_KEYRING" "$KEYRING_DIR/raspbian-archive-keyring.gpg"
-
   # The suite signature is checked here, independently of apt, before apt is
   # allowed to use the mirror (see the gpgv call below). apt itself is given
   # [trusted=yes] because mmdebstrap's temporary apt config resolves
-  # Dir::Etc::TrustedParts inside the chroot and did not pick the key up
-  # (NO_PUBKEY 9165938D90FDDD2E); the key is still copied into the chroot so
-  # the second install pass and any later apt run verify properly.
+  # Dir::Etc::TrustedParts inside the chroot and did not pick a key up
+  # (NO_PUBKEY 9165938D90FDDD2E); the raspbian-archive-keyring package,
+  # installed by the build itself, provides the key for later apt runs.
   MIRROR_ARG="deb [trusted=yes] ${RASPIAN_MIRROR} ${SUITE} main contrib non-free rpi firmware"
 
-  # shellcheck disable=SC2016  # $1 is expanded by mmdebstrap, not by bash
-  hook_mkdir='--setup-hook=mkdir -p "$1/etc/apt/trusted.gpg.d"'
-  SETUP_HOOKS+=("$hook_mkdir")
-  SETUP_HOOKS+=("--setup-hook=copy-in ${KEYRING_DIR}/raspbian-archive-keyring.gpg /etc/apt/trusted.gpg.d/")
-  # raspbian-archive-keyring ships inside Raspbian's own base; its maintainer
-  # script asks interactively whether to replace the keyring file, and without
-  # a TTY dpkg aborts, taking apt/apt-utils down with it ("Sub-process env
-  # returned an error code (1)"). Never prompt, take the new file.
-  # Dpkg::Options (not --dpkgopt, which writes a dpkg.cfg.d file where
-  # --force-confnew is invalid syntax) tells dpkg to take the new conffile.
-  MMDEBSTRAP_ARGS+=("--aptopt=Dpkg::Options { \"--force-confnew\"; }")
-
+  # No key is copied into the chroot: /etc/apt/trusted.gpg.d/
+  # raspbian-archive-keyring.gpg is a conffile owned by the
+  # raspbian-archive-keyring package, and overwriting it makes dpkg prompt
+  # ("Y/I/N/O/D/Z") and abort without a TTY, taking apt/apt-utils down
+  # ("Sub-process env returned an error code"). The suite is verified below
+  # with gpgv instead; the package installs its own key for later apt runs.
   log "verifying ${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease"
   VERIFY_INRELEASE="${WORKDIR}/InRelease"
   curl -fsSL -o "$VERIFY_INRELEASE" "${RASPIAN_MIRROR%/}/dists/${SUITE}/InRelease" \
