@@ -48,6 +48,10 @@ RPI_ARCHIVE="${DOMOGOTCHI_RPI_ARCHIVE:-http://archive.raspberrypi.com/debian}"
 # archive key), not Debian's. The key is vendored so builds are reproducible
 # and do not depend on fetching it separately.
 RASPIAN_KEYRING="${DOMOGOTCHI_RASPIAN_KEYRING:-${ROOT}/docker/base/raspbian-archive-keyring.gpg}"
+# Used by the second install pass, which adds the Debian pool and Raspberry
+# Pi's archive as signature-verified sources.
+DEBIAN_KEYRING="${DOMOGOTCHI_DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}"
+RPI_KEYRING="${DOMOGOTCHI_RPI_KEYRING:-${ROOT}/docker/base/raspberrypi-archive-keyring.gpg}"
 OUTPUT=""
 SKIP_APT=0
 DATE="${DOMOGOTCHI_BASE_DATE:-$(date -u +%Y-%m-%d)}"
@@ -111,7 +115,7 @@ trap cleanup EXIT
 MMDEBSTRAP_ARGS=()
 SETUP_HOOKS=()
 MIRROR_ARG="$RASPIAN_MIRROR"
-if [ -z "${DOMOGOTCHI_RASPIAN_KEYRING:-}" ] && [ -s "$RASPIAN_KEYRING" ]; then
+if [ -s "$RASPIAN_KEYRING" ]; then
   # The suite signature is checked here, independently of apt, before apt is
   # allowed to use the mirror (see the gpgv call below). apt itself is given
   # [trusted=yes] because mmdebstrap's temporary apt config resolves
@@ -168,13 +172,14 @@ write_extra_sources() {
   # is installed as [trusted=yes].
   local keyring_dir="$ROOTFS/usr/share/keyrings"
   install -d -m 0755 "$keyring_dir"
-  install -m 0644 "${ROOT}/docker/base/raspberrypi-archive-keyring.gpg" \
-    "$keyring_dir/raspberrypi-archive-keyring.gpg"
+  [ -s "$RPI_KEYRING" ] || die "missing Raspberry Pi archive keyring: ${RPI_KEYRING}"
+  install -m 0644 "$RPI_KEYRING" "$keyring_dir/raspberrypi-archive-keyring.gpg"
   local debian_key=""
   if [ -s "$DEBIAN_KEYRING" ]; then
     install -m 0644 "$DEBIAN_KEYRING" "$keyring_dir/debian-archive-keyring.gpg"
     debian_key="signed-by=/usr/share/keyrings/debian-archive-keyring.gpg"
   fi
+  install -d -m 0755 "$ROOTFS/etc/apt/sources.list.d"
   : > "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"
   printf 'deb %s %s %s main\n' "$debian_key" "$DEBIAN_MIRROR" "$SUITE" \
     >> "$ROOTFS/etc/apt/sources.list.d/domogotchi-extra.list"

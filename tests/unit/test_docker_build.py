@@ -199,13 +199,25 @@ def test_base_builder_reaches_mmdebstrap_with_stub_tools(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "calls"
-    # curl/gpgv stand in for the suite verification step; chroot for the
-    # second install pass; mmdebstrap is recorded for the assertions below.
-    for tool in ("mmdebstrap", "chroot", "curl", "gpgv"):
+    # curl/gpgv stand in for the suite verification step; chroot must report
+    # lgpio as missing so the second pass actually runs (it used to abort on an
+    # unbound DEBIAN_KEYRING there); mmdebstrap is recorded for the assertions.
+    for tool in ("mmdebstrap", "curl", "gpgv"):
         path = bindir / tool
         record = f'echo "{tool} $*" >> "{calls}"' if tool == "mmdebstrap" else "true"
         path.write_text(f"#!/bin/sh\n{record}\nexit 0\n", encoding="utf-8")
         path.chmod(0o755)
+    chroot_stub = bindir / "chroot"
+    chroot_stub.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '  *"dpkg -s python3-lgpio"*) exit 1 ;;\n'
+        "esac\n"
+        f'echo "chroot $*" >> "{calls}"\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    chroot_stub.chmod(0o755)
     # Keep the repository layout: the script resolves ROOT relative to itself.
     work = tmp_path / "repo"
     base_dir = work / "docker" / "base"
@@ -230,6 +242,9 @@ def test_base_builder_reaches_mmdebstrap_with_stub_tools(tmp_path):
     assert result.returncode == 0, result.stderr[-1500:]
     mmdeb = calls.read_text(encoding="utf-8") if calls.exists() else ""
     assert "--variant=minbase" in mmdeb
+    # The second pass ran and used the signed-by sources (DEBIAN_KEYRING,
+    # RPI_KEYRING and RPI_ARCHIVE are all defined when it starts).
+    assert "chroot" in mmdeb and "install -y -qq python3-lgpio" in mmdeb
     # The suite is verified with gpgv, and the mirror is passed as a one-line
     # trusted source (no key in the chroot, see the keyring test).
     assert "deb [trusted=yes]" in mmdeb
